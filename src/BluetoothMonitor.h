@@ -18,19 +18,27 @@ public:
     ~BluetoothMonitor();
 
     bool checkAlreadyConnectedDevices();
+    // Asks BlueZ directly whether the device (any type) is connected.
+    bool isDeviceConnected(const QString &macAddress);
 
 signals:
     void deviceConnected(const QString &macAddress, const QString &deviceName);
     void deviceDisconnected(const QString &macAddress, const QString &deviceName);
+    // A powered Bluetooth adapter became available.
+    void adapterAvailable();
 
 private slots:
     void onPropertiesChanged(const QString &interface, const QVariantMap &changedProps, const QStringList &invalidatedProps);
+    void onAdapterPropertiesChanged(const QString &interface, const QVariantMap &changedProps, const QStringList &invalidatedProps);
+    void onInterfacesAdded(const QDBusMessage &message);
 
 private:
     QDBusConnection m_dbus;
     void registerDBusService();
-    bool isAirPodsDevice(const QString &devicePath);
-    QString getDeviceName(const QString &devicePath);
+    bool managedObjects(ManagedObjectList &objects);
+    QVariantMap deviceProperties(const QString &devicePath);
+    QVariantMap deviceOrAdapterProperties(const QString &devicePath, const QString &interface);
+    static bool isAirPods(const QVariantMap &props);
 };
 
 #endif // BLUETOOTHMONITOR_H

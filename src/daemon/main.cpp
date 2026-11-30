@@ -6,6 +6,8 @@
 #include <QTranslator>
 #include <QStandardPaths>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <unistd.h>
 
@@ -14,6 +16,42 @@
 #include "dbus/linuxpodsdbusadaptor.h"
 
 Q_LOGGING_CATEGORY(linuxpods, "linuxpods")
+
+namespace {
+
+QJsonObject batteryJson(quint8 level, bool charging, bool available)
+{
+    return QJsonObject{
+        {QStringLiteral("level"), available ? int(level) : -1},
+        {QStringLiteral("charging"), available && charging},
+        {QStringLiteral("available"), available},
+    };
+}
+
+// Snapshot for `linuxpods status`.
+QByteArray statusJson(LinuxPodsService &service)
+{
+    DeviceInfo *info = service.deviceInfo();
+    Battery *bat = info->getBattery();
+    static const char *modes[] = {"off", "anc", "transparency", "adaptive"};
+    const int mode = static_cast<int>(info->noiseControlMode());
+    QJsonObject o{
+        {QStringLiteral("connected"), service.isConnected()},
+        {QStringLiteral("name"), info->deviceName()},
+        {QStringLiteral("address"), info->bluetoothAddress()},
+        {QStringLiteral("left"), batteryJson(bat->getLeftPodLevel(), bat->isLeftPodCharging(), bat->isLeftPodAvailable())},
+        {QStringLiteral("right"), batteryJson(bat->getRightPodLevel(), bat->isRightPodCharging(), bat->isRightPodAvailable())},
+        {QStringLiteral("case"), batteryJson(bat->getCaseLevel(), bat->isCaseCharging(), bat->isCaseAvailable())},
+        {QStringLiteral("headset"), batteryJson(bat->getHeadsetLevel(), bat->isHeadsetCharging(), bat->isHeadsetAvailable())},
+        {QStringLiteral("leftInEar"), info->isLeftPodInEar()},
+        {QStringLiteral("rightInEar"), info->isRightPodInEar()},
+        {QStringLiteral("noiseControl"), QString::fromLatin1(mode >= 0 && mode <= 3 ? modes[mode] : "unknown")},
+        {QStringLiteral("conversationalAwareness"), info->conversationalAwareness()},
+    };
+    return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+
+} // namespace
 
 // Headless daemon entry point for LinuxPods.
 //
@@ -64,22 +102,32 @@ int main(int argc, char *argv[])
     QString socketPath = runtimeDir + "/linuxpods-daemon";
 
     // ── Single-instance check ───────────────────────────────────────
-    // Remove stale socket file (from a crashed previous run)
-    QFile::remove(socketPath);
-    QLocalSocket socketCheck;
-    socketCheck.connectToServer(socketPath);
-    if (socketCheck.waitForConnected(300))
+    // Probe the running instance first; only a socket nobody answers on is
+    // stale (left behind by a crash) and may be removed.
     {
-        LOG_INFO("Another instance already running, exiting.");
-        return 0;
+        QLocalSocket socketCheck;
+        socketCheck.connectToServer(socketPath);
+        if (socketCheck.waitForConnected(300))
+        {
+            LOG_INFO("Another instance already running, exiting.");
+            return 0;
+        }
     }
+    QFile::remove(socketPath);
 
     // ── Create service ──────────────────────────────────────────────
     LinuxPodsService service(debugMode);
 
     // ── Register D-Bus ──────────────────────────────────────────────
-    // Non-fatal: if another instance holds the name, we queue for it.
-    LinuxPodsDBusAdaptor::registerService(&service);
+    // The bus name is the authoritative single-instance lock (covers two
+    // daemons starting at the same moment). Without a session bus we keep
+    // running for the CLI.
+    if (LinuxPodsDBusAdaptor::registerService(&service)
+        == LinuxPodsDBusAdaptor::Registration::NameTaken)
+    {
+        LOG_INFO("Another instance owns the D-Bus name, exiting.");
+        return 0;
+    }
 
     // ── Initialize (connect to already-paired devices) ──────────────
     service.initialize();
@@ -99,8 +147,17 @@ int main(int argc, char *argv[])
     QObject::connect(&server, &QLocalServer::newConnection, [&]() {
         QLocalSocket *sock = server.nextPendingConnection();
         QObject::connect(sock, &QLocalSocket::readyRead, [sock, &service]() {
-            QString msg = sock->readAll();
-            if (msg == "noise:off")
+            const QString msg = QString::fromUtf8(sock->readAll()).trimmed();
+            // Reply protocol: one line, "ok", "ok <json>" or "error: <reason>".
+            QByteArray reply;
+            static const QStringList needDevice = {
+                "noise:off", "noise:anc", "noise:transparency", "noise:adaptive",
+                "ca:on", "ca:off"};
+            if (msg == "status")
+                reply = "ok " + statusJson(service);
+            else if (needDevice.contains(msg) && !service.isConnected())
+                reply = "error: AirPods are not connected";
+            else if (msg == "noise:off")
                 service.setNoiseControlModeInt(0);
             else if (msg == "noise:anc")
                 service.setNoiseControlModeInt(1);
@@ -113,7 +170,14 @@ int main(int argc, char *argv[])
             else if (msg == "ca:off")
                 service.setConversationalAwareness(false);
             else
+            {
                 LOG_ERROR("Unknown CLI message: " << msg);
+                reply = "error: unknown command";
+            }
+            if (reply.isEmpty())
+                reply = "ok";
+            sock->write(reply + '\n');
+            sock->flush();
             sock->disconnectFromServer();
         });
         QObject::connect(sock, &QLocalSocket::disconnected, sock, &QLocalSocket::deleteLater);

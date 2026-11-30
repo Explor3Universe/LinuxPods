@@ -8,10 +8,27 @@
 
 #include <QDebug>
 #include <QProcess>
-#include <QThread>
 #include <QRegularExpression>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QTimer>
+
+namespace {
+// Profile names in order of preference. Plain "a2dp-sink" lets PipeWire pick
+// the codec (AAC for AirPods); "a2dp_sink" is the PulseAudio name.
+const QStringList kA2dpProfiles = {
+    QStringLiteral("a2dp-sink"), QStringLiteral("a2dp-sink-aac"),
+    QStringLiteral("a2dp-sink-sbc_xq"), QStringLiteral("a2dp-sink-sbc"),
+    QStringLiteral("a2dp_sink")};
+
+bool isA2dpProfileName(const QString &name)
+{
+    return name.startsWith(QLatin1String("a2dp"));
+}
+
+// Resume only if the buds go back in reasonably soon after we paused.
+constexpr qint64 kResumeWindowMs = 5 * 60 * 1000;
+}
 
 MediaController::MediaController(QObject *parent) : QObject(parent) {
   m_pulseAudio = new PulseAudioController(this);
@@ -51,32 +68,68 @@ void MediaController::handleEarDetection(EarDetection *earDetection)
     shouldResume = primaryInEar || secondaryInEar;
   }
 
+  m_resumeWanted = shouldResume;
+
   if (shouldPause && isActiveOutputDeviceAirPods())
   {
-    if (getCurrentMediaState() == Playing)
-    {
-      LOG_DEBUG("Pausing playback for ear detection");
-      pause();
-    }
+    LOG_DEBUG("Pausing playback for ear detection");
+    pause(); // only touches players that are actually playing
   }
 
   // Then handle device profile switching
   if (primaryInEar || secondaryInEar)
   {
     LOG_INFO("At least one AirPod is in ear");
-    activateA2dpProfile();
+    const bool switched = activateA2dpProfile();
 
-    // Resume if conditions are met and we previously paused
-    if (shouldResume && !pausedByAppServices.isEmpty() && isActiveOutputDeviceAirPods())
-    {
-      play();
-    }
+    // Resume if conditions are met and we previously paused. Right after a
+    // profile switch the AirPods sink needs a moment to become the default
+    // output, so retry briefly.
+    if (shouldResume && !pausedByAppServices.isEmpty())
+      tryResume(switched ? 5 : 1);
   }
   else
   {
     LOG_INFO("Both AirPods are out of ear");
     removeAudioOutputDevice();
   }
+}
+
+void MediaController::tryResume(int attemptsLeft)
+{
+  if (!m_resumeWanted || pausedByAppServices.isEmpty())
+    return;
+  if (m_pausedAt.isValid() && m_pausedAt.elapsed() > kResumeWindowMs)
+  {
+    LOG_INFO("Paused too long ago, not resuming automatically");
+    pausedByAppServices.clear();
+    return;
+  }
+  if (isActiveOutputDeviceAirPods())
+  {
+    play();
+    return;
+  }
+  if (attemptsLeft > 1)
+  {
+    QTimer::singleShot(700, this, [this, attemptsLeft]() { tryResume(attemptsLeft - 1); });
+  }
+}
+
+void MediaController::handleDeviceDisconnected()
+{
+  // Whatever we paused belongs to the previous session.
+  pausedByAppServices.clear();
+  m_resumeWanted = false;
+  // Conversational awareness may have lowered the volume and the link
+  // dropped before the "voice ended" event: put the volume back.
+  if (initialVolume != -1 && !m_caSink.isEmpty())
+  {
+    if (m_pulseAudio->setSinkVolume(m_caSink, m_caSavedVolume))
+      LOG_INFO("Volume restored to " << initialVolume << "% after disconnect");
+  }
+  initialVolume = -1;
+  m_caSink.clear();
 }
 
 void MediaController::setEarDetectionBehavior(EarDetectionBehavior behavior)
@@ -92,11 +145,18 @@ void MediaController::followMediaChanges() {
           {
             LOG_DEBUG("Playback status changed: " << status);
             MediaState state = mediaStateFromPlayerctlOutput(status);
+            // Something started playing on its own (the user, or our own
+            // play(), which already cleared the list): forget what we paused,
+            // so a later manual pause is not undone by putting a bud back in.
+            if (state == Playing && !m_resumeInProgress)
+              pausedByAppServices.clear();
             emit mediaStateChanged(state);
           });
 }
 
 bool MediaController::isActiveOutputDeviceAirPods() {
+  if (connectedDeviceMacAddress.isEmpty())
+    return false; // contains("") would be true for any sink
   QString defaultSink = m_pulseAudio->getDefaultSink();
   LOG_DEBUG("Default sink: " << defaultSink);
   return defaultSink.contains(connectedDeviceMacAddress);
@@ -115,16 +175,20 @@ void MediaController::handleConversationalAwareness(const QByteArray &data) {
         LOG_INFO("Conversational awareness event: voice detected");
 
         if (initialVolume == -1 && isActiveOutputDeviceAirPods()) {
-            QString sink = m_pulseAudio->getDefaultSink();
-            initialVolume = m_pulseAudio->getSinkVolume(sink);
-            LOG_DEBUG("Initial volume saved: " << initialVolume << "%");
+            const QString sink = m_pulseAudio->getDefaultSink();
+            if (m_pulseAudio->getSinkVolume(sink, &m_caSavedVolume)) {
+                m_caSink = sink;
+                initialVolume = int(pa_cvolume_max(&m_caSavedVolume) * 100 / PA_VOLUME_NORM);
+                LOG_DEBUG("Initial volume saved: " << initialVolume << "%");
+            }
         }
 
-        if (initialVolume != -1) {
-            QString sink = m_pulseAudio->getDefaultSink();
-            int target = initialVolume * 0.20;
-            m_pulseAudio->setSinkVolume(sink, target);
-            LOG_INFO("Volume lowered to " << target << "%");
+        // Lower the same sink we saved, keeping the channel balance.
+        if (initialVolume != -1 && !m_caSink.isEmpty()) {
+            pa_cvolume lowered = m_caSavedVolume;
+            pa_cvolume_scale(&lowered, pa_cvolume_max(&m_caSavedVolume) / 5);
+            if (m_pulseAudio->setSinkVolume(m_caSink, lowered))
+                LOG_INFO("Volume lowered to " << initialVolume / 5 << "%");
         }
         break;
 
@@ -140,11 +204,11 @@ void MediaController::handleConversationalAwareness(const QByteArray &data) {
     default:
         LOG_INFO("Conversational awareness event: voice ended");
 
-        if (initialVolume != -1 && isActiveOutputDeviceAirPods()) {
-            QString sink = m_pulseAudio->getDefaultSink();
-            m_pulseAudio->setSinkVolume(sink, initialVolume);
-            LOG_INFO("Volume restored to " << initialVolume << "%");
+        if (initialVolume != -1 && !m_caSink.isEmpty()) {
+            if (m_pulseAudio->setSinkVolume(m_caSink, m_caSavedVolume))
+                LOG_INFO("Volume restored to " << initialVolume << "%");
             initialVolume = -1;
+            m_caSink.clear();
         }
         break;
     }
@@ -152,13 +216,7 @@ void MediaController::handleConversationalAwareness(const QByteArray &data) {
 
 
 bool MediaController::isA2dpProfileAvailable() {
-  if (m_deviceOutputName.isEmpty()) {
-    return false;
-  }
-
-  return m_pulseAudio->isProfileAvailable(m_deviceOutputName, "a2dp-sink-sbc_xq") || 
-         m_pulseAudio->isProfileAvailable(m_deviceOutputName, "a2dp-sink-sbc") ||
-         m_pulseAudio->isProfileAvailable(m_deviceOutputName, "a2dp-sink");
+  return !getPreferredA2dpProfile().isEmpty();
 }
 
 QString MediaController::getPreferredA2dpProfile() {
@@ -166,16 +224,16 @@ QString MediaController::getPreferredA2dpProfile() {
     return QString();
   }
 
-  if (!m_cachedA2dpProfile.isEmpty() && 
-      m_pulseAudio->isProfileAvailable(m_deviceOutputName, m_cachedA2dpProfile)) {
+  const PulseAudioController::CardProfiles card = m_pulseAudio->getCardProfiles(m_deviceOutputName);
+  if (!card.found) {
+    return QString();
+  }
+  if (!m_cachedA2dpProfile.isEmpty() && card.available.contains(m_cachedA2dpProfile)) {
     return m_cachedA2dpProfile;
   }
-
-  QStringList profiles = {"a2dp-sink-sbc_xq", "a2dp-sink-sbc", "a2dp-sink"};
-
-  for (const QString &profile : profiles) {
-    if (m_pulseAudio->isProfileAvailable(m_deviceOutputName, profile)) {
-      LOG_INFO("Selected best available A2DP profile: " << profile);
+  for (const QString &profile : kA2dpProfiles) {
+    if (card.available.contains(profile)) {
+      LOG_INFO("Selected A2DP profile: " << profile);
       m_cachedA2dpProfile = profile;
       return profile;
     }
@@ -185,58 +243,62 @@ QString MediaController::getPreferredA2dpProfile() {
   return QString();
 }
 
-bool MediaController::restartWirePlumber() {
-  LOG_INFO("Restarting WirePlumber to rediscover A2DP profiles");
-  int result = QProcess::execute("systemctl", QStringList() << "--user" << "restart" << "wireplumber");
-  if (result == 0) {
-    LOG_INFO("WirePlumber restarted successfully");
-    QThread::sleep(2);
-    return true;
-  } else {
-    LOG_ERROR("Failed to restart WirePlumber. Do you use wireplumber?");
+bool MediaController::activateA2dpProfile() {
+  if (connectedDeviceMacAddress.isEmpty()) {
+    LOG_WARN("Connected device MAC address is empty, cannot activate A2DP profile");
     return false;
   }
-}
 
-void MediaController::activateA2dpProfile() {
-  if (connectedDeviceMacAddress.isEmpty() || m_deviceOutputName.isEmpty()) {
-    LOG_WARN("Connected device MAC address or output name is empty, cannot activate A2DP profile");
-    return;
+  const PulseAudioController::CardProfiles card = currentCard();
+  if (!card.found) {
+    // Normal right after connecting: the audio card shows up a little later.
+    LOG_DEBUG("No audio card for the AirPods yet, cannot activate A2DP profile");
+    return false;
   }
 
-  if (!isA2dpProfileAvailable()) {
-    LOG_WARN("A2DP profile not available, attempting to restart WirePlumber");
-    if (restartWirePlumber()) {
-      m_deviceOutputName = getAudioDeviceName();
-      if (!isA2dpProfileAvailable()) {
-        LOG_ERROR("A2DP profile still not available after WirePlumber restart");
-        return;
-      }
-    } else {
-      LOG_ERROR("Could not restart WirePlumber, A2DP profile unavailable");
-      return;
-    }
+  // Only bring the card back from "off" (set by us when both buds came out).
+  // Leave A2DP alone (keeps the codec PipeWire or the user picked) and never
+  // switch away from the headset profile during a call.
+  if (card.active != QLatin1String("off")) {
+    LOG_DEBUG("Card profile is " << card.active << ", leaving it unchanged");
+    return false;
   }
 
-  QString preferredProfile = getPreferredA2dpProfile();
+  const QString preferredProfile = getPreferredA2dpProfile();
   if (preferredProfile.isEmpty()) {
-    LOG_ERROR("No suitable A2DP profile found");
-    return;
+    // Used to restart WirePlumber here, which cut audio on every Bluetooth
+    // device and blocked the daemon. Just report it.
+    LOG_WARN("No A2DP profile offered for " << m_deviceOutputName);
+    return false;
   }
 
   LOG_INFO("Activating A2DP profile for AirPods: " << preferredProfile);
   if (!m_pulseAudio->setCardProfile(m_deviceOutputName, preferredProfile)) {
     LOG_ERROR("Failed to activate A2DP profile: " << preferredProfile);
+    return false;
   }
-  LOG_INFO("A2DP profile activated successfully");
+  LOG_INFO("A2DP profile activated");
+  return true;
 }
 
 void MediaController::removeAudioOutputDevice() {
-  if (connectedDeviceMacAddress.isEmpty() || m_deviceOutputName.isEmpty()) {
-    LOG_WARN("Connected device MAC address or output name is empty, cannot remove audio output device");
+  if (connectedDeviceMacAddress.isEmpty()) {
+    LOG_WARN("Connected device MAC address is empty, cannot remove audio output device");
     return;
   }
-  
+
+  const PulseAudioController::CardProfiles card = currentCard();
+  if (!card.found || !isA2dpProfileName(card.active)) {
+    // Not playing music through A2DP (call in progress, already off, ...).
+    LOG_DEBUG("Card profile is " << card.active << ", not switching it off");
+    return;
+  }
+  // Only switch off what we can switch back on later.
+  if (getPreferredA2dpProfile().isEmpty()) {
+    LOG_WARN("No A2DP profile to restore later, keeping the card active");
+    return;
+  }
+
   LOG_INFO("Removing AirPods as audio output device");
   if (!m_pulseAudio->setCardProfile(m_deviceOutputName, "off")) {
     LOG_ERROR("Failed to remove AirPods as audio output device");
@@ -247,7 +309,25 @@ void MediaController::setConnectedDeviceMacAddress(const QString &macAddress) {
   connectedDeviceMacAddress = macAddress;
   m_deviceOutputName = getAudioDeviceName();
   m_cachedA2dpProfile.clear();
-  LOG_INFO("Device output name set to: " << m_deviceOutputName);
+  if (m_deviceOutputName.isEmpty())
+    LOG_DEBUG("No audio card for " << macAddress << " yet");
+  else
+    LOG_INFO("Device output name set to: " << m_deviceOutputName);
+}
+
+// Profile info of the AirPods' audio card. The card appears a few seconds
+// after the AAP link and is recreated when the audio connection drops, so
+// the cached name is re-resolved whenever it no longer matches a card.
+PulseAudioController::CardProfiles MediaController::currentCard() {
+  PulseAudioController::CardProfiles card = m_pulseAudio->getCardProfiles(m_deviceOutputName);
+  if (!card.found) {
+    m_deviceOutputName = getAudioDeviceName();
+    m_cachedA2dpProfile.clear();
+    card = m_pulseAudio->getCardProfiles(m_deviceOutputName);
+    if (card.found)
+      LOG_INFO("Device output name set to: " << m_deviceOutputName);
+  }
+  return card;
 }
 
 MediaController::MediaState MediaController::mediaStateFromPlayerctlOutput(
@@ -268,37 +348,13 @@ MediaController::MediaState MediaController::getCurrentMediaState() const
 
 QStringList MediaController::getPlayingMediaPlayers()
 {
-  QStringList playingServices;
-  QDBusConnection bus = QDBusConnection::sessionBus();
-
-  QStringList services = bus.interface()->registeredServiceNames().value();
-  for (const QString &service : services)
+  QStringList playing;
+  for (const QString &service : PlayerStatusWatcher::mprisPlayers())
   {
-    if (!service.startsWith("org.mpris.MediaPlayer2."))
-    {
-      continue;
-    }
-
-    QDBusInterface playerInterface(
-        service,
-        "/org/mpris/MediaPlayer2",
-        "org.mpris.MediaPlayer2.Player",
-        bus);
-
-    if (!playerInterface.isValid())
-    {
-      continue;
-    }
-
-    QVariant playbackStatus = playerInterface.property("PlaybackStatus");
-    if (playbackStatus.isValid() && playbackStatus.toString() == "Playing")
-    {
-      playingServices << service;
-      LOG_DEBUG("Found playing service: " << service);
-    }
+    if (PlayerStatusWatcher::playbackStatus(service) == QLatin1String("Playing"))
+      playing << service;
   }
-
-  return playingServices;
+  return playing;
 }
 
 void MediaController::play()
@@ -309,100 +365,62 @@ void MediaController::play()
     return;
   }
 
-  QDBusConnection bus = QDBusConnection::sessionBus();
   int resumedCount = 0;
-
-  for (const QString &service : pausedByAppServices)
+  m_resumeInProgress = true;
+  for (const QString &service : std::as_const(pausedByAppServices))
   {
-    QDBusInterface playerInterface(
-        service,
-        "/org/mpris/MediaPlayer2",
-        "org.mpris.MediaPlayer2.Player",
-        bus);
-
-    if (!playerInterface.isValid())
+    // Only players still paused: one the user stopped or closed, or that
+    // is already playing again, is left alone.
+    if (PlayerStatusWatcher::playbackStatus(service) != QLatin1String("Paused"))
     {
-      LOG_WARN("Service no longer available: " << service);
+      LOG_DEBUG("Not resuming " << service << ": no longer paused");
       continue;
     }
-
-    QDBusReply<void> reply = playerInterface.call("Play");
-    if (reply.isValid())
+    if (PlayerStatusWatcher::callPlayer(service, QStringLiteral("Play")))
     {
       LOG_INFO("Resumed playback for: " << service);
       resumedCount++;
     }
     else
     {
-      LOG_ERROR("Failed to resume " << service << ": " << reply.error().message());
+      LOG_ERROR("Failed to resume " << service);
     }
   }
+  m_resumeInProgress = false;
+  pausedByAppServices.clear();
 
   if (resumedCount > 0)
-  {
     LOG_INFO("Resumed " << resumedCount << " media player(s) via DBus");
-    pausedByAppServices.clear();
-  }
-  else
-  {
-    LOG_ERROR("Failed to resume any media players via DBus");
-  }
 }
 
 void MediaController::pause()
 {
-  QDBusConnection bus = QDBusConnection::sessionBus();
-  QStringList services = bus.interface()->registeredServiceNames().value();
-
-  pausedByAppServices.clear();
   int pausedCount = 0;
-
-  for (const QString &service : services)
+  for (const QString &service : getPlayingMediaPlayers())
   {
-    if (!service.startsWith("org.mpris.MediaPlayer2."))
-    {
-      continue;
-    }
-
-    QDBusInterface playerInterface(
-        service,
-        "/org/mpris/MediaPlayer2",
-        "org.mpris.MediaPlayer2.Player",
-        bus);
-
-    if (!playerInterface.isValid())
-    {
-      continue;
-    }
-
-    QVariant playbackStatus = playerInterface.property("PlaybackStatus");
-    LOG_DEBUG("PlaybackStatus for " << service << ": " << playbackStatus.toString());
-    if (!playbackStatus.isValid() || playbackStatus.toString() != "Playing")
-    {
-      continue;
-    }
-
-    QDBusReply<void> reply = playerInterface.call("Pause");
-    LOG_DEBUG("Pausing service: " << service);
-    if (reply.isValid())
+    if (PlayerStatusWatcher::callPlayer(service, QStringLiteral("Pause")))
     {
       LOG_INFO("Paused playback for: " << service);
-      pausedByAppServices << service;
+      // Keep earlier entries: removing the second bud must not forget what
+      // the first one paused.
+      if (!pausedByAppServices.contains(service))
+        pausedByAppServices << service;
       pausedCount++;
     }
     else
     {
-      LOG_ERROR("Failed to pause " << service << ": " << reply.error().message());
+      LOG_ERROR("Failed to pause " << service);
     }
   }
 
   if (pausedCount > 0)
   {
+    m_pausedAt.start();
     LOG_INFO("Paused " << pausedCount << " media player(s) via DBus");
   }
   else
   {
-    LOG_INFO("No playing media players found to pause");
+    LOG_DEBUG("No playing media players found to pause");
   }
 }
 
@@ -413,9 +431,6 @@ QString MediaController::getAudioDeviceName()
 {
   if (connectedDeviceMacAddress.isEmpty()) { return QString(); }
 
-  QString cardName = m_pulseAudio->getCardNameForDevice(connectedDeviceMacAddress);
-  if (cardName.isEmpty()) {
-    LOG_ERROR("No matching Bluetooth card found for MAC address: " << connectedDeviceMacAddress);
-  }
-  return cardName;
+  // Empty until PipeWire/PulseAudio has created the card (not an error).
+  return m_pulseAudio->getCardNameForDevice(connectedDeviceMacAddress);
 }

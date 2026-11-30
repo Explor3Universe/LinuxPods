@@ -4,7 +4,10 @@
 
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QMetaProperty>
+#include <QTimer>
 #include "service/linuxpodsservice.h"
 
 // D-Bus adaptor that exposes LinuxPodsService on the session bus.
@@ -14,7 +17,8 @@
 //   Interface: io.github.Explor3Universe.LinuxPods.Manager
 //
 // All properties are read-only on D-Bus; mutations go through methods.
-// PropertiesChanged is emitted automatically by Qt when properties change.
+// PropertiesChanged is emitted (coalesced, with the changed values) by
+// flushPropertiesChanged() below.
 class LinuxPodsDBusAdaptor : public QDBusAbstractAdaptor
 {
     Q_OBJECT
@@ -69,10 +73,24 @@ public:
         : QDBusAbstractAdaptor(service)
         , m_service(service)
     {
-        setAutoRelaySignals(true);
+        // Auto-relay only forwards signals with identical names; the service
+        // emits deviceConnected/deviceDisconnected, so wire them explicitly.
+        connect(m_service, &LinuxPodsService::deviceConnected,
+                this, &LinuxPodsDBusAdaptor::DeviceConnected);
+        connect(m_service, &LinuxPodsService::deviceDisconnected,
+                this, &LinuxPodsDBusAdaptor::DeviceDisconnected);
 
-        // Emit PropertiesChanged when service state changes
-        auto emitAll = [this]() { emitPropertiesChanged(); };
+        // Many service signals fire in bursts (one BLE advertisement or
+        // battery packet triggers several). Collect them and send a single
+        // PropertiesChanged with only the values that really changed.
+        m_flushTimer.setSingleShot(true);
+        m_flushTimer.setInterval(50);
+        connect(&m_flushTimer, &QTimer::timeout, this,
+                &LinuxPodsDBusAdaptor::flushPropertiesChanged);
+        auto emitAll = [this]() {
+            if (!m_flushTimer.isActive())
+                m_flushTimer.start();
+        };
 
         connect(m_service, &LinuxPodsService::connectionChanged, this, emitAll);
         connect(m_service, &LinuxPodsService::batteryStatusChanged, this, emitAll);
@@ -93,32 +111,52 @@ public:
         connect(m_service->deviceInfo(), &DeviceInfo::primaryChanged, this, emitAll);
         connect(m_service->deviceInfo()->getBattery(), &Battery::batteryStatusChanged, this, emitAll);
         connect(m_service->deviceInfo()->getEarDetection(), &EarDetection::statusChanged, this, emitAll);
+        connect(m_service->deviceInfo()->getBattery(), &Battery::primaryChanged, this, emitAll);
+        connect(m_service->deviceInfo(), &DeviceInfo::magicKeysChanged, this, emitAll);
+        connect(m_service->autoStartManager(), &AutoStartManager::autoStartEnabledChanged, this, emitAll);
+
+        // Baseline for change detection.
+        m_lastValues = currentValues();
     }
 
-    // Register this service on the session bus.
-    // If the D-Bus name is already taken (e.g. old instance still running),
-    // queue for ownership instead of failing hard.
-    static bool registerService(LinuxPodsService *service)
+    enum class Registration { Ok, NameTaken, BusError };
+
+    // Register this service on the session bus. The bus name doubles as the
+    // single-instance lock: if another daemon owns it, report NameTaken so
+    // the caller can exit instead of running a second copy.
+    static Registration registerService(LinuxPodsService *service)
     {
         auto *adaptor = new LinuxPodsDBusAdaptor(service);
         Q_UNUSED(adaptor)
 
         QDBusConnection bus = QDBusConnection::sessionBus();
+        if (!bus.isConnected())
+        {
+            LOG_ERROR("D-Bus: no session bus connection");
+            return Registration::BusError;
+        }
         if (!bus.registerObject(QStringLiteral("/io/github/Explor3Universe/LinuxPods"), service))
         {
             LOG_ERROR("D-Bus: failed to register object: " << bus.lastError().message());
-            return false;
+            return Registration::BusError;
         }
-        if (!bus.registerService(QStringLiteral("io.github.Explor3Universe.LinuxPods")))
+        QDBusReply<QDBusConnectionInterface::RegisterServiceReply> reply =
+            bus.interface()->registerService(
+                QStringLiteral("io.github.Explor3Universe.LinuxPods"),
+                QDBusConnectionInterface::DontQueueService,
+                QDBusConnectionInterface::DontAllowReplacement);
+        if (!reply.isValid())
         {
-            LOG_WARN("D-Bus: name already taken, queuing for ownership");
-            // Queue — we'll get the name when the old owner exits.
-            bus.interface()->call(QStringLiteral("RequestName"),
-                                  QStringLiteral("io.github.Explor3Universe.LinuxPods"),
-                                  (uint)0 /* no flags = queue for ownership */);
+            LOG_ERROR("D-Bus: RequestName failed: " << reply.error().message());
+            return Registration::BusError;
+        }
+        if (reply.value() != QDBusConnectionInterface::ServiceRegistered)
+        {
+            LOG_WARN("D-Bus: io.github.Explor3Universe.LinuxPods is owned by another process");
+            return Registration::NameTaken;
         }
         LOG_INFO("D-Bus: registered io.github.Explor3Universe.LinuxPods on session bus");
-        return true;
+        return Registration::Ok;
     }
 
     // ── Property getters ────────────────────────────────────────────
@@ -181,43 +219,49 @@ signals:
     void DeviceDisconnected();
 
 private:
-    void emitPropertiesChanged()
+    // Current values of all D-Bus properties declared on this adaptor.
+    QVariantMap currentValues() const
     {
-        // Emit org.freedesktop.DBus.Properties.PropertiesChanged with
-        // an empty changed-properties map and all invalidated.
-        // Listeners will re-read properties they care about.
+        QVariantMap values;
+        const QMetaObject *mo = metaObject();
+        for (int i = mo->propertyOffset(); i < mo->propertyCount(); ++i)
+        {
+            const QMetaProperty prop = mo->property(i);
+            values.insert(QString::fromLatin1(prop.name()), prop.read(this));
+        }
+        return values;
+    }
+
+    void flushPropertiesChanged()
+    {
+        const QVariantMap now = currentValues();
+        QVariantMap changed;
+        QStringList invalidated;
+        for (auto it = now.constBegin(); it != now.constEnd(); ++it)
+        {
+            if (m_lastValues.value(it.key()) == it.value())
+                continue;
+            // Don't broadcast key material in signals; clients can Get() it.
+            if (it.key().startsWith(QLatin1String("MagicAcc")))
+                invalidated << it.key();
+            else
+                changed.insert(it.key(), it.value());
+        }
+        m_lastValues = now;
+        if (changed.isEmpty() && invalidated.isEmpty())
+            return;
+
         QDBusMessage signal = QDBusMessage::createSignal(
             QStringLiteral("/io/github/Explor3Universe/LinuxPods"),
             QStringLiteral("org.freedesktop.DBus.Properties"),
             QStringLiteral("PropertiesChanged"));
-
         signal << QStringLiteral("io.github.Explor3Universe.LinuxPods.Manager");
-        signal << QVariantMap{};  // changed_properties (empty — force re-read)
-
-        // Invalidated properties: all of them
-        signal << QStringList{
-            QStringLiteral("Connected"), QStringLiteral("DeviceName"),
-            QStringLiteral("DeviceModel"), QStringLiteral("BluetoothAddress"),
-            QStringLiteral("LeftBatteryLevel"), QStringLiteral("LeftBatteryCharging"),
-            QStringLiteral("LeftBatteryAvailable"),
-            QStringLiteral("RightBatteryLevel"), QStringLiteral("RightBatteryCharging"),
-            QStringLiteral("RightBatteryAvailable"),
-            QStringLiteral("CaseBatteryLevel"), QStringLiteral("CaseBatteryCharging"),
-            QStringLiteral("CaseBatteryAvailable"),
-            QStringLiteral("HeadsetBatteryLevel"), QStringLiteral("HeadsetBatteryCharging"),
-            QStringLiteral("HeadsetBatteryAvailable"),
-            QStringLiteral("LeftPodInEar"), QStringLiteral("RightPodInEar"),
-            QStringLiteral("NoiseControlMode"), QStringLiteral("AdaptiveNoiseLevel"),
-            QStringLiteral("ConversationalAwareness"), QStringLiteral("HearingAidEnabled"),
-            QStringLiteral("OneBudANCMode"),
-            QStringLiteral("EarDetectionBehavior"), QStringLiteral("NotificationsEnabled"),
-            QStringLiteral("AutoStartEnabled"), QStringLiteral("RetryAttempts"),
-            QStringLiteral("CrossDeviceEnabled"),
-            QStringLiteral("MagicAccIRK"), QStringLiteral("MagicAccEncKey")
-        };
-
+        signal << changed;
+        signal << invalidated;
         QDBusConnection::sessionBus().send(signal);
     }
 
+    QTimer m_flushTimer;
+    QVariantMap m_lastValues;
     LinuxPodsService *m_service;
 };

@@ -12,6 +12,12 @@ public:
     explicit PlayerStatusWatcher(const QString &playerService, QObject *parent = nullptr);
     static QString getCurrentPlaybackStatus(const QString &playerService);
 
+    // Small, timeout-bounded MPRIS helpers (no QDBusInterface introspection,
+    // so one hung player can't stall the daemon for the default 25 s).
+    static QStringList mprisPlayers();
+    static QString playbackStatus(const QString &service);
+    static bool callPlayer(const QString &service, const QString &method);
+
 signals:
     void playbackStatusChanged(const QString &status);
 

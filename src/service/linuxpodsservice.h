@@ -9,6 +9,7 @@
 #include <QBluetoothLocalDevice>
 #include <QTimer>
 #include <QProcess>
+#include <QElapsedTimer>
 #include <QRegularExpression>
 
 #include "airpods_packets.h"
@@ -115,8 +116,14 @@ private slots:
 
 private:
     // ── Protocol ────────────────────────────────────────────────────
-    bool isAirPodsDevice(const QBluetoothDeviceInfo &device);
-    void connectToDevice(const QBluetoothDeviceInfo &device);
+    // Returns true if a new connection attempt was started.
+    bool connectToDevice(const QBluetoothDeviceInfo &device);
+    void handleConnectFailure(const QBluetoothDeviceInfo &device);
+    void closeSocket();
+    void closePhoneSocket();
+    void startBleScanIfUseful();
+    void runBluetoothctl(const QStringList &args);
+    static QString normalizeMac(const QString &mac);
     void sendHandshake();
     bool writePacketToSocket(const QByteArray &packet, const QString &logMessage);
     void parseData(const QByteArray &data);
@@ -169,6 +176,15 @@ private:
     bool m_notificationsEnabled = true;
     int m_retryAttempts = 3;
     int m_retryCount = 0;
+    // Bumped whenever the AirPods socket is closed; pending retry timers of
+    // an older socket compare against it and drop out.
+    quint64 m_connectGeneration = 0;
+    // Survives DeviceInfo::reset() so cross-device can reconnect later.
+    QString m_lastDeviceAddress;
+    // Target of the socket in m_socket (peerAddress() is only set once
+    // connected).
+    QBluetoothAddress m_connectingAddress;
+    QElapsedTimer m_phoneConnectThrottle;
 
     // Cross-device relay buffers
     QByteArray m_lastBatteryStatus;

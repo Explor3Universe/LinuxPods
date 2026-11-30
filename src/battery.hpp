@@ -41,7 +41,10 @@ public:
         states[Component::Left] = {};
         states[Component::Right] = {};
         states[Component::Case] = {};
+        primaryPod = Component::Left;
+        secondaryPod = Component::Right;
         emit batteryStatusChanged();
+        emit primaryChanged();
     }
 
     // Enum for AirPods components
@@ -73,6 +76,11 @@ public:
     bool parsePacket(const QByteArray &packet)
     {
         if (!packet.startsWith(AirPodsPackets::Parse::BATTERY_STATUS))
+        {
+            return false;
+        }
+
+        if (packet.size() < 7)
         {
             return false;
         }
@@ -110,6 +118,12 @@ public:
             {
                 newStates[comp] = {level, status};
             }
+            else
+            {
+                // Out of range (e.g. case put away): keep the last known level
+                // but stop reporting it as available/charging.
+                newStates[comp].status = BatteryStatus::Disconnected;
+            }
 
             // If this is a pod (Left or Right), add it to the list
             if (comp == Component::Left || comp == Component::Right || comp == Component::Headset)
@@ -126,8 +140,11 @@ public:
         {
             if (podsInPacket.count() == 1 && podsInPacket[0] == Component::Headset) {
                 // AirPods Max
-                primaryPod = podsInPacket[0];
-                emit primaryChanged();
+                if (primaryPod != Component::Headset)
+                {
+                    primaryPod = Component::Headset;
+                    emit primaryChanged();
+                }
             } else {
                 Component newPrimaryPod = podsInPacket[0]; // First pod is primary
                 if (newPrimaryPod != primaryPod)
@@ -146,11 +163,11 @@ public:
         emit batteryStatusChanged();
 
         if (primaryPod == Component::Headset) {
-            LOG_INFO("Primary Pod:" << primaryPod);
+            LOG_DEBUG("Primary Pod:" << primaryPod);
         } else {
             // Log which is left and right pod
-            LOG_INFO("Primary Pod:" << primaryPod);
-            LOG_INFO("Secondary Pod:" << secondaryPod);
+            LOG_DEBUG("Primary Pod:" << primaryPod);
+            LOG_DEBUG("Secondary Pod:" << secondaryPod);
         }
 
         return true;
@@ -177,6 +194,7 @@ public:
         auto [isLeftCharging, rawLeftBattery] = formatBattery(rawLeftBatteryByte);
         auto [isRightCharging, rawRightBattery] = formatBattery(rawRightBatteryByte);
         auto [isCaseCharging, rawCaseBattery] = formatBattery(rawCaseBatteryByte);
+        bool primaryChangedNow = false;
         if (isHeadset) {
             int batteries[] = {rawLeftBattery, rawRightBattery, rawCaseBattery};
             bool statuses[] = {isLeftCharging, isRightCharging, isCaseCharging};
@@ -185,7 +203,11 @@ public:
             if (it != std::end(batteries)) {
                 std::size_t idx = it - std::begin(batteries);
                 int battery = *it;
-                primaryPod = Component::Headset;
+                if (primaryPod != Component::Headset)
+                {
+                    primaryPod = Component::Headset;
+                    primaryChangedNow = true;
+                }
                 states[Component::Headset] =  {static_cast<quint8>(battery), statuses[idx] ? BatteryStatus::Charging : BatteryStatus::Discharging};
             }
         } else {
@@ -210,11 +232,17 @@ public:
             if (podInCase) {
                 states[Component::Case] = {static_cast<quint8>(rawCaseBattery), isCaseCharging ? BatteryStatus::Charging : BatteryStatus::Discharging};
             }
-            primaryPod = isLeftPodPrimary ? Component::Left : Component::Right;
+            const Component newPrimary = isLeftPodPrimary ? Component::Left : Component::Right;
             secondaryPod = isLeftPodPrimary ? Component::Right : Component::Left;
+            if (newPrimary != primaryPod)
+            {
+                primaryPod = newPrimary;
+                primaryChangedNow = true;
+            }
         }
         emit batteryStatusChanged();
-        emit primaryChanged();
+        if (primaryChangedNow)
+            emit primaryChanged();
 
         return true;
     }
@@ -287,6 +315,6 @@ private:
     }
 
     QMap<Component, BatteryState> states;
-    Component primaryPod;
-    Component secondaryPod;
+    Component primaryPod = Component::Left;
+    Component secondaryPod = Component::Right;
 };

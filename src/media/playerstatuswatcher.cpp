@@ -6,6 +6,8 @@
 #include <QVariantMap>
 #include <QDBusReply>
 #include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusVariant>
 
 PlayerStatusWatcher::PlayerStatusWatcher(const QString &playerService, QObject *parent)
     : QObject(parent),
@@ -49,24 +51,53 @@ void PlayerStatusWatcher::onServiceOwnerChanged(const QString &name, const QStri
     }
 }
 
+namespace {
+constexpr int kMprisTimeoutMs = 1000;
+}
+
+QStringList PlayerStatusWatcher::mprisPlayers()
+{
+    QStringList players;
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected() || !bus.interface())
+        return players; // daemon running without a session bus
+    const QStringList services = bus.interface()->registeredServiceNames().value();
+    for (const QString &service : services)
+    {
+        if (service.startsWith(QLatin1String("org.mpris.MediaPlayer2.")))
+            players << service;
+    }
+    return players;
+}
+
+QString PlayerStatusWatcher::playbackStatus(const QString &service)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(
+        service, QStringLiteral("/org/mpris/MediaPlayer2"),
+        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    call << QStringLiteral("org.mpris.MediaPlayer2.Player") << QStringLiteral("PlaybackStatus");
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, kMprisTimeoutMs);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+        return QString();
+    return reply.arguments().constFirst().value<QDBusVariant>().variant().toString();
+}
+
+bool PlayerStatusWatcher::callPlayer(const QString &service, const QString &method)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(
+        service, QStringLiteral("/org/mpris/MediaPlayer2"),
+        QStringLiteral("org.mpris.MediaPlayer2.Player"), method);
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, kMprisTimeoutMs);
+    return reply.type() == QDBusMessage::ReplyMessage;
+}
+
 QString PlayerStatusWatcher::getCurrentPlaybackStatus(const QString &playerService)
 {
-    QDBusConnection bus = QDBusConnection::sessionBus();
-    QStringList services = bus.interface()->registeredServiceNames().value();
-
-    for (const QString &service : services) {
-        if (service.startsWith("org.mpris.MediaPlayer2.")) {
-            QDBusInterface iface(service, "/org/mpris/MediaPlayer2",
-                               "org.mpris.MediaPlayer2.Player", bus);
-            
-            if (iface.isValid()) {
-                QVariant status = iface.property("PlaybackStatus");
-                if (status.isValid() && status.toString() == "Playing") {
-                    return status.toString();
-                }
-            }
-        }
+    Q_UNUSED(playerService)
+    for (const QString &service : mprisPlayers())
+    {
+        if (playbackStatus(service) == QLatin1String("Playing"))
+            return QStringLiteral("Playing");
     }
-
     return QString();
 }

@@ -5,7 +5,12 @@
 #include <QDebug>
 #include <QTimer>
 #include "logger.h"
+#include <QBluetoothLocalDevice>
 #include <QMap>
+
+namespace {
+constexpr int kMaxRestartDelayMs = 60000;
+}
 
 AirpodsTrayApp::Enums::AirPodsModel getModelName(quint16 modelId)
 {
@@ -89,8 +94,22 @@ BleManager::BleManager(QObject *parent) : QObject(parent)
     discoveryAgent = new QBluetoothDeviceDiscoveryAgent(this);
     discoveryAgent->setLowEnergyDiscoveryTimeout(0); // Continuous scanning
 
+    restartTimer = new QTimer(this);
+    restartTimer->setSingleShot(true);
+    connect(restartTimer, &QTimer::timeout, this, [this]() {
+        if (scanWanted && !discoveryAgent->isActive())
+        {
+            LOG_DEBUG("Restarting BLE scan...");
+            discoveryAgent->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
+        }
+    });
+
     connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::deviceDiscovered,
             this, &BleManager::onDeviceDiscovered);
+    // BlueZ reports new advertisement data of an already-known device via
+    // deviceUpdated, not deviceDiscovered.
+    connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::deviceUpdated,
+            this, &BleManager::onDeviceUpdated);
     connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::finished,
             this, &BleManager::onScanFinished);
     connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::errorOccurred,
@@ -104,12 +123,21 @@ BleManager::~BleManager()
 
 void BleManager::startScan()
 {
+    scanWanted = true;
+    if (discoveryAgent->isActive())
+        return;
     LOG_DEBUG("Starting BLE scan...");
+    restartTimer->stop();
     discoveryAgent->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
 }
 
 void BleManager::stopScan()
 {
+    scanWanted = false;
+    restartTimer->stop();
+    restartDelayMs = 0;
+    if (!discoveryAgent->isActive())
+        return;
     LOG_DEBUG("Stopping BLE scan...");
     discoveryAgent->stop();
 }
@@ -125,9 +153,13 @@ void BleManager::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
     if (info.manufacturerData().contains(0x004C))
     {
         QByteArray data = info.manufacturerData().value(0x004C);
-        // Ensure data is long enough and starts with prefix 0x07 (indicates Proximity Pairing Message)
-        if (data.size() >= 10 && data[0] == 0x07)
+        // Proximity Pairing Message: type 0x07, length 0x19 -> 27 bytes, the
+        // last 16 of which are the encrypted payload. Anything shorter is not
+        // something we can parse (and would be read out of bounds below).
+        if (data.size() >= 27 && data[0] == 0x07)
         {
+            restartDelayMs = 0; // scanning works
+
             QString address = info.address().toString();
             BleInfo deviceInfo;
             deviceInfo.name = info.name().isEmpty() ? "AirPods" : info.name();
@@ -217,16 +249,50 @@ void BleManager::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
     }
 }
 
+void BleManager::onDeviceUpdated(const QBluetoothDeviceInfo &info,
+                                 QBluetoothDeviceInfo::Fields updatedFields)
+{
+    if (updatedFields & QBluetoothDeviceInfo::Field::ManufacturerData)
+        onDeviceDiscovered(info);
+}
+
 void BleManager::onScanFinished()
 {
-    if (discoveryAgent->isActive())
+    // Continuous scanning (timeout 0) should not finish on its own; if it
+    // does, start again as long as somebody still wants scan results.
+    if (scanWanted && !restartTimer->isActive())
     {
-        discoveryAgent->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
+        restartTimer->start(1000);
     }
 }
 
 void BleManager::onErrorOccurred(QBluetoothDeviceDiscoveryAgent::Error error)
 {
-    LOG_ERROR("BLE scan error occurred:" << error);
-    stopScan();
+    if (!scanWanted)
+    {
+        LOG_DEBUG("BLE scan error after stop:" << error);
+        return;
+    }
+    discoveryAgent->stop();
+
+    // Bluetooth is off or there is no adapter: polling cannot help. Wait
+    // quietly; the service calls startScan() again when an adapter becomes
+    // available (BluetoothMonitor::adapterAvailable) and on wake-up.
+    const bool noAdapter = error == QBluetoothDeviceDiscoveryAgent::PoweredOffError
+                           || error == QBluetoothDeviceDiscoveryAgent::InvalidBluetoothAdapterError
+                           || QBluetoothLocalDevice::allDevices().isEmpty();
+    if (noAdapter || restartDelayMs >= kMaxRestartDelayMs)
+    {
+        LOG_INFO("BLE scan paused (" << error << ") until Bluetooth is available again");
+        restartDelayMs = 0;
+        return;
+    }
+
+    // Transient causes: the adapter is not ready yet after boot/resume, or
+    // another process changed the adapter. Retry a few times with backoff
+    // (5 s .. 60 s), then pause as above.
+    restartDelayMs = restartDelayMs == 0 ? 5000 : qMin(restartDelayMs * 2, kMaxRestartDelayMs);
+    LOG_WARN("BLE scan error occurred:" << error << "- retrying in"
+             << restartDelayMs / 1000 << "s");
+    restartTimer->start(restartDelayMs);
 }

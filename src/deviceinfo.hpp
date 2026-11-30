@@ -29,8 +29,8 @@ class DeviceInfo : public QObject
     Q_PROPERTY(bool leftPodInEar READ isLeftPodInEar NOTIFY primaryChanged)
     Q_PROPERTY(bool rightPodInEar READ isRightPodInEar NOTIFY primaryChanged)
     Q_PROPERTY(QString bluetoothAddress READ bluetoothAddress WRITE setBluetoothAddress NOTIFY bluetoothAddressChanged)
-    Q_PROPERTY(QString magicAccIRK READ magicAccIRKHex CONSTANT)
-    Q_PROPERTY(QString magicAccEncKey READ magicAccEncKeyHex CONSTANT)
+    Q_PROPERTY(QString magicAccIRK READ magicAccIRKHex NOTIFY magicKeysChanged)
+    Q_PROPERTY(QString magicAccEncKey READ magicAccEncKeyHex NOTIFY magicKeysChanged)
 
 public:
     explicit DeviceInfo(QObject *parent = nullptr) : QObject(parent), m_battery(new Battery(this)), m_earDetection(new EarDetection(this)) {
@@ -123,11 +123,25 @@ public:
     }
 
     QByteArray magicAccIRK() const { return m_magicAccIRK; }
-    void setMagicAccIRK(const QByteArray &irk) { m_magicAccIRK = irk; }
+    void setMagicAccIRK(const QByteArray &irk)
+    {
+        if (m_magicAccIRK != irk)
+        {
+            m_magicAccIRK = irk;
+            emit magicKeysChanged();
+        }
+    }
     QString magicAccIRKHex() const { return QString::fromUtf8(m_magicAccIRK.toHex()); }
 
     QByteArray magicAccEncKey() const { return m_magicAccEncKey; }
-    void setMagicAccEncKey(const QByteArray &key) { m_magicAccEncKey = key; }
+    void setMagicAccEncKey(const QByteArray &key)
+    {
+        if (m_magicAccEncKey != key)
+        {
+            m_magicAccEncKey = key;
+            emit magicKeysChanged();
+        }
+    }
     QString magicAccEncKeyHex() const { return QString::fromUtf8(m_magicAccEncKey.toHex()); }
 
     QString modelNumber() const { return m_modelNumber; }
@@ -173,6 +187,8 @@ public:
         setBluetoothAddress("");
         getEarDetection()->reset();
         setHearingAidEnabled(false);
+        setConversationalAwareness(false);
+        setOneBudANCMode(false);
     }
 
     void saveToSettings(QSettings &settings)
@@ -219,6 +235,7 @@ signals:
     void oneBudANCModeChanged(bool enabled);
     void modelChanged();
     void bluetoothAddressChanged(const QString &address);
+    void magicKeysChanged();
 
 private:
     QString m_batteryStatus;

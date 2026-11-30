@@ -35,7 +35,8 @@ public:
 
     bool parseData(const QByteArray &data)
     {
-        if (data.size() < 2)
+        // Status bytes live at offsets 6 and 7.
+        if (data.size() < 8)
         {
             return false;
         }

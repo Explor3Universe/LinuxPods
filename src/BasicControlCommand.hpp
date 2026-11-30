@@ -22,7 +22,8 @@ namespace ControlCommand
 
     inline std::optional<char> parseActive(const QByteArray &data)
     {
-        if (!data.startsWith(ControlCommand::HEADER))
+        // HEADER (6 bytes) + command id (byte 6) + value (byte 7)
+        if (!data.startsWith(ControlCommand::HEADER) || data.size() < 8)
             return std::nullopt;
 
         return static_cast<quint8>(data.at(7));

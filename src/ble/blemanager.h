@@ -78,6 +78,7 @@ public:
 
 private slots:
     void onDeviceDiscovered(const QBluetoothDeviceInfo &info);
+    void onDeviceUpdated(const QBluetoothDeviceInfo &info, QBluetoothDeviceInfo::Fields updatedFields);
     void onScanFinished();
     void onErrorOccurred(QBluetoothDeviceDiscoveryAgent::Error error);
 
@@ -86,6 +87,11 @@ signals:
 
 private:
     QBluetoothDeviceDiscoveryAgent *discoveryAgent;
+    // Restarts the scan after errors (adapter not ready after resume/boot,
+    // discovery aborted by another process, ...) with an increasing delay.
+    QTimer *restartTimer;
+    bool scanWanted = false;
+    int restartDelayMs = 0;
 };
 
 #endif // BLEMANAGER_H

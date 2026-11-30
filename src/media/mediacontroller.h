@@ -4,6 +4,7 @@
 #define MEDIACONTROLLER_H
 
 #include <QObject>
+#include <QElapsedTimer>
 #include "pulseaudiocontroller.h"
 
 class QProcess;
@@ -37,12 +38,13 @@ public:
   void followMediaChanges();
   bool isActiveOutputDeviceAirPods();
   void handleConversationalAwareness(const QByteArray &data);
-  void activateA2dpProfile();
+  // Returns true if the card was switched from "off" to an A2DP profile.
+  bool activateA2dpProfile();
   void removeAudioOutputDevice();
   void setConnectedDeviceMacAddress(const QString &macAddress);
   bool isA2dpProfileAvailable();
   QString getPreferredA2dpProfile();
-  bool restartWirePlumber();
+  void handleDeviceDisconnected();
 
   void setEarDetectionBehavior(EarDetectionBehavior behavior);
   inline EarDetectionBehavior getEarDetectionBehavior() const { return earDetectionBehavior; }
@@ -58,6 +60,8 @@ private:
   MediaState mediaStateFromPlayerctlOutput(const QString &output) const;
   QString getAudioDeviceName();
   QStringList getPlayingMediaPlayers();
+  void tryResume(int attemptsLeft);
+  PulseAudioController::CardProfiles currentCard();
 
   QStringList pausedByAppServices;
   int initialVolume = -1;
@@ -67,6 +71,15 @@ private:
   PlayerStatusWatcher *playerStatusWatcher = nullptr;
   PulseAudioController *m_pulseAudio = nullptr;
   QString m_cachedA2dpProfile;
+
+  // Auto-resume bookkeeping
+  bool m_resumeWanted = false;
+  bool m_resumeInProgress = false;
+  QElapsedTimer m_pausedAt;
+
+  // Conversational awareness: sink and exact volume saved before lowering
+  QString m_caSink;
+  pa_cvolume m_caSavedVolume{};
 };
 
 #endif // MEDIACONTROLLER_H
