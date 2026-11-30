@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: GPL-3.0-or-later
-.TH LINUXPODS-DAEMON 1 "April 2026" "linuxpods 1.0.2" "User Commands"
+.TH LINUXPODS-DAEMON 1 "November 2026" "linuxpods 1.0.3" "User Commands"
 .SH NAME
 linuxpods-daemon \- headless AirPods management daemon
 .SH SYNOPSIS
@@ -29,7 +29,8 @@ It is intended to be started automatically by the user systemd instance
 via
 .I linuxpods-daemon.service
 or by D-Bus session activation and generally should not be invoked
-directly.
+directly. Only one instance runs per session; a second one exits
+immediately.
 .SH OPTIONS
 .TP
 .B \-\-debug

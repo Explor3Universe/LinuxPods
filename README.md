@@ -15,12 +15,11 @@ The backend derives from [LibrePods](https://github.com/kavishdevar/librepods).
 - Conversational Awareness
 - One Bud ANC mode
 - Hearing Aid mode
-- Connection notifications
-- Native KDE Plasma 6 system tray widget
+- Native KDE Plasma 6 widget for the panel or system tray
 - D-Bus API for scripting and integration
 - CLI tool (`linuxpods`)
 
-Tested on **AirPods Pro 2 USB-C (2024)**, Fedora 43 + KDE Plasma 6 + Wayland.
+Tested on **AirPods Pro 2 USB-C (2024)**, Fedora 44 + KDE Plasma 6 + Wayland.
 
 ## Architecture
 
@@ -36,15 +35,33 @@ The daemon manages AirPods connections and exposes state over D-Bus. The Plasma 
 
 ## Installation
 
-### From Copr (Fedora)
+### Fedora
+
+LinuxPods is in the official Fedora repositories (Fedora 44 and newer):
 
 ```bash
-sudo dnf copr enable explor3universe/linuxpods
 sudo dnf install linuxpods linuxpods-plasmoid
+```
+
+Since 1.0.3, `sudo dnf install linuxpods` alone also installs the widget on
+KDE Plasma.
+
+The daemon starts on demand when the widget or the `linuxpods` command needs
+it. To have it running from login, for example for ear-detection auto-pause
+without the widget on a panel, enable the user service:
+
+```bash
 systemctl --user enable --now linuxpods-daemon
 ```
 
-The plasmoid appears in the system tray automatically when AirPods connect.
+The widget is not added anywhere automatically, so you never end up with two
+icons. Add it once, wherever you prefer:
+
+- **Panel:** right-click the panel → *Add or Manage Widgets…* → *LinuxPods*.
+- **System tray:** right-click the tray arrow → *Configure System Tray…* →
+  *Entries* → *LinuxPods* → *Shown when relevant* (hides itself while the
+  AirPods are disconnected).
+
 Pair the AirPods in the desktop Bluetooth settings first. LinuxPods manages
 already-connected devices; it does not perform Bluetooth pairing.
 
@@ -103,12 +120,15 @@ linuxpods noise:adaptive      # Adaptive mode
 linuxpods noise:off           # Off
 linuxpods ca:on               # Enable Conversational Awareness
 linuxpods ca:off              # Disable Conversational Awareness
+linuxpods status              # Connection, battery, in-ear state, noise mode
+linuxpods status --json       # The same as one JSON object, for scripts
 linuxpods --help
 ```
 
-The v1.0.2 CLI uses a one-way local socket. A zero exit status does not
-confirm that AirPods are connected or that a command was applied. Use the
-widget or D-Bus properties to check device state.
+The command starts the daemon if needed. It exits with status 0 when the
+daemon accepted the command, 1 when it could not be delivered or was
+rejected (for example because no AirPods are connected) and 2 for an unknown
+command.
 
 ### D-Bus
 

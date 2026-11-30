@@ -39,6 +39,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="1.0.3" date="2026-11-30">
+      <description>
+        <p>Reliability release: connection handling, audio profile and auto-pause fixes, BLE scanning that survives Bluetooth being switched off, a battery bar on the Plasma widget icon and a status command for the CLI.</p>
+      </description>
+    </release>
+    <release version="1.0.2" date="2026-04-16">
+      <description>
+        <p>Fix the tray click handling and add Conversational Awareness to the CLI.</p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-04-13">
       <description>
         <p>Fix CLI socket bug, rebrand D-Bus namespace, rename CLI to linuxpods.</p>
