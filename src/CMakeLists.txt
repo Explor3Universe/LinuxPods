@@ -135,7 +135,7 @@ qt_add_executable(linuxpods
     linuxpods.cpp
 )
 target_link_libraries(linuxpods
-    PRIVATE Qt6::Core Qt6::Network
+    PRIVATE Qt6::Core Qt6::Network Qt6::DBus
 )
 set_target_properties(linuxpods PROPERTIES
     INSTALL_RPATH ""

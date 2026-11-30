@@ -3,6 +3,7 @@
 
 """Exercise the packaged CLI and daemon on an isolated session bus, without hardware."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -40,7 +41,11 @@ def main():
         assert "noise:anc" in help_output and "ca:off" in help_output
         assert run([cli, "-h"], env).stdout == help_output
         assert "Usage:" in run([cli], env, expected=1).stderr
-        assert "Could not connect" in run([cli, "noise:anc"], env, expected=1).stderr
+        assert "unknown command" in run([cli, "noise:acn"], env, expected=2).stderr
+        # No reachable session bus here: otherwise the CLI would D-Bus-activate
+        # an installed /usr/bin/linuxpods-daemon outside this sandbox.
+        no_bus = dict(env, DBUS_SESSION_BUS_ADDRESS=f"unix:path={home}/no-session-bus")
+        assert "Could not connect" in run([cli, "noise:anc"], no_bus, expected=1).stderr
 
         with (home / "daemon.log").open("w+") as log:
             process = subprocess.Popen([daemon], env=env, stdout=log, stderr=log)
@@ -65,17 +70,29 @@ def main():
                 else:
                     raise RuntimeError("daemon did not expose its D-Bus interface and CLI socket")
                 assert run(query, env).stdout.strip() == "(<false>,)"
-                # Observe local daemon state over D-Bus; this is not a hardware acknowledgement.
+                # Without AirPods the daemon must reject device commands and
+                # must not pretend the setting changed.
                 ca_query = query[:-1] + ["ConversationalAwareness"]
-                for command, expected in [("ca:on", "(<true>,)"), ("ca:off", "(<false>,)")]:
-                    run([cli, command], env)
-                    deadline = time.monotonic() + 5
-                    while time.monotonic() < deadline:
-                        if run(ca_query, env).stdout.strip() == expected:
-                            break
-                        time.sleep(0.1)
-                    else:
-                        raise RuntimeError(f"daemon did not process {command}")
+                for command in ("ca:on", "noise:anc"):
+                    stderr = run([cli, command], env, expected=1).stderr
+                    assert "not connected" in stderr, stderr
+                assert run(ca_query, env).stdout.strip() == "(<false>,)"
+                # D-Bus API used by the Plasma widget: GetAll plus validated setters.
+                call = query[:query.index("--method")]
+                iface = "io.github.Explor3Universe.LinuxPods.Manager"
+                everything = run(call + ["--method", "org.freedesktop.DBus.Properties.GetAll", iface], env).stdout
+                assert "'Connected': <false>" in everything and "'LeftBatteryLevel': <byte 0x00>" in everything, everything
+                run(call + ["--method", iface + ".SetRetryAttempts", "99"], env)
+                assert run(query[:-1] + ["RetryAttempts"], env).stdout.strip() == "(<10>,)"
+                run(call + ["--method", iface + ".SetEarDetectionBehavior", "2"], env)
+                run(call + ["--method", iface + ".SetEarDetectionBehavior", "7"], env)
+                assert run(query[:-1] + ["EarDetectionBehavior"], env).stdout.strip() == "(<2>,)"
+                status = json.loads(run([cli, "status", "--json"], env).stdout)
+                assert status["connected"] is False and status["left"]["available"] is False
+                assert "not connected" in run([cli, "status"], env).stdout
+                # A second daemon must notice the first one and exit cleanly.
+                second = subprocess.run([daemon], env=env, capture_output=True, text=True, timeout=10)
+                assert second.returncode == 0, second.stdout + second.stderr
                 assert process.poll() is None
                 assert run(query, env).stdout.strip() == "(<false>,)"
             except Exception:
@@ -89,7 +106,8 @@ def main():
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-    print("PASS: CLI help, missing daemon, daemon startup, D-Bus state and CLI transport")
+    print("PASS: CLI help/usage errors, missing daemon, daemon startup, single instance, "
+          "D-Bus state, CLI replies and status")
 
 
 if __name__ == "__main__":
