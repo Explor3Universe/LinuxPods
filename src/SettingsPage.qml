@@ -297,7 +297,7 @@ Item {
                             Layout.preferredHeight: 38
                             model: [qsTr("ONE"), qsTr("BOTH"), qsTr("NEVER")]
                             currentIndex: airPodsTrayApp.earDetectionBehavior
-                            onCurrentIndexChanged: airPodsTrayApp.earDetectionBehavior = currentIndex
+                            onActivated: index => airPodsTrayApp.earDetectionBehavior = index
                         }
 
                         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Qt.rgba(1, 1, 1, 0.04) }
@@ -308,7 +308,8 @@ Item {
                             iconText: "\u266B"
                             type: "toggle"
                             toggleChecked: airPodsTrayApp.deviceInfo.oneBudANCMode
-                            onToggleClicked: airPodsTrayApp.deviceInfo.oneBudANCMode = !toggleChecked
+                            // Send the command; writing deviceInfo directly only changed the UI.
+                            onToggleClicked: airPodsTrayApp.setOneBudANCMode(!toggleChecked)
                         }
                     }
                 }

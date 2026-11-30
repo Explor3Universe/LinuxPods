@@ -94,9 +94,12 @@ public:
         connect(m_service, &LinuxPodsService::deviceDisconnected,
                 this, [this]() { m_trayManager->resetTrayIcon(); });
 
-        // Tray notifications ↔ service
+        // Tray notifications ↔ service (both setters ignore no-op changes,
+        // so the two-way connection cannot loop)
         connect(m_trayManager, &TrayIconManager::notificationsEnabledChanged,
                 m_service, &LinuxPodsService::setNotificationsEnabled);
+        connect(m_service, &LinuxPodsService::notificationsEnabledChanged,
+                m_trayManager, &TrayIconManager::setNotificationsEnabled);
 
         // ── Forward service signals to QML bindings ─────────────────
         connect(m_service, &LinuxPodsService::connectionChanged,
@@ -278,21 +281,25 @@ int main(int argc, char *argv[])
     }
 
     // ── Single-instance check ───────────────────────────────────────
+    // Ask a running instance first; only remove the socket if nobody
+    // answers (left behind by a crash). Removing it up front made the check
+    // always fail and started a second instance.
+    {
+        QLocalSocket socketCheck;
+        socketCheck.connectToServer("linuxpods-gui");
+        if (socketCheck.waitForConnected(300))
+        {
+            LOG_INFO("Another instance already running! Reopening window...");
+            socketCheck.write("reopen");
+            socketCheck.flush();
+            socketCheck.waitForBytesWritten(200);
+            socketCheck.disconnectFromServer();
+            return 0;
+        }
+    }
     QLocalServer::removeServer("linuxpods-gui");
     QFile stale("/tmp/app_server");
     if (stale.exists()) stale.remove();
-
-    QLocalSocket socketCheck;
-    socketCheck.connectToServer("linuxpods-gui");
-    if (socketCheck.waitForConnected(300))
-    {
-        LOG_INFO("Another instance already running! Reopening window...");
-        socketCheck.write("reopen");
-        socketCheck.flush();
-        socketCheck.waitForBytesWritten(200);
-        socketCheck.disconnectFromServer();
-        return 0;
-    }
 
     app.setDesktopFileName("io.github.Explor3Universe.LinuxPods");
     app.setQuitOnLastWindowClosed(false);

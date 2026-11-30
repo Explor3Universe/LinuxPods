@@ -271,10 +271,6 @@ ApplicationWindow {
         }
     }
 
-    FontLoader {
-        id: iconFont
-        source: "qrc:/icons/assets/fonts/SF-Symbols-6.ttf"
-    }
 
     // ─────────────────────────────────────────────────────────────────
     //  MAIN PAGE — Stitch redesign
@@ -326,8 +322,7 @@ ApplicationWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "\uf958"
-                        font.family: iconFont.name
+                        text: "\u2699" // gear; the SF Symbols font is not shipped
                         font.pixelSize: 14
                         color: Qt.rgba(1, 1, 1, 0.75)
                     }
@@ -486,9 +481,10 @@ ApplicationWindow {
                         Layout.leftMargin: 14
                         Layout.rightMargin: 14
                         Layout.preferredHeight: 36
-                        model: [qsTr("Off"), qsTr("Transp."), qsTr("Adaptive"), qsTr("ANC")]
+                        // Order must match NoiseControlMode: Off=0, ANC=1, Transparency=2, Adaptive=3
+                        model: [qsTr("Off"), qsTr("ANC"), qsTr("Transp."), qsTr("Adaptive")]
                         currentIndex: airPodsTrayApp.deviceInfo.noiseControlMode
-                        onCurrentIndexChanged: airPodsTrayApp.setNoiseControlModeInt(currentIndex)
+                        onActivated: index => airPodsTrayApp.setNoiseControlModeInt(index)
                         visible: airPodsTrayApp.airpodsConnected
                     }
 
@@ -629,7 +625,6 @@ ApplicationWindow {
         id: settingsPage
         SettingsPage {
             stackView: stackView
-            iconFont: iconFont
             keysQrDialog: keysQrDialogShared
         }
     }
@@ -641,7 +636,6 @@ ApplicationWindow {
         id: hearingAidPage
         HearingAidPage {
             stackView: stackView
-            iconFont: iconFont
         }
     }
 

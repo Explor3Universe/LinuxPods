@@ -14,6 +14,16 @@ Control {
     property var model: ["Option 1", "Option 2"]
     property int currentIndex: 0
 
+    // Emitted on user choice (click/keys). The control never assigns
+    // currentIndex itself, so an external binding such as
+    // `currentIndex: device.mode` keeps following the device.
+    signal activated(int index)
+
+    function choose(index) {
+        if (index >= 0 && index < model.length && index !== currentIndex)
+            activated(index);
+    }
+
     // Stitch design system colours
     readonly property color glassColor: Qt.rgba(30 / 255, 30 / 255, 30 / 255, 0.55)
     readonly property color borderColor: Qt.rgba(1, 1, 1, 0.06)
@@ -96,11 +106,7 @@ Control {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (root.currentIndex !== segmentRoot.index) {
-                            root.currentIndex = segmentRoot.index;
-                        }
-                    }
+                    onClicked: root.choose(segmentRoot.index)
                     onEntered: if (!segmentRoot.isActive) pill.color = Qt.rgba(1, 1, 1, 0.04)
                     onExited: if (!segmentRoot.isActive) pill.color = "transparent"
                 }
@@ -111,24 +117,24 @@ Control {
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Left) {
             if (root.currentIndex > 0) {
-                root.currentIndex--;
+                root.choose(root.currentIndex - 1);
                 event.accepted = true;
             }
         } else if (event.key === Qt.Key_Right) {
             if (root.currentIndex < root.model.length - 1) {
-                root.currentIndex++;
+                root.choose(root.currentIndex + 1);
                 event.accepted = true;
             }
         } else if (event.key === Qt.Key_Home) {
-            root.currentIndex = 0;
+            root.choose(0);
             event.accepted = true;
         } else if (event.key === Qt.Key_End) {
-            root.currentIndex = root.model.length - 1;
+            root.choose(root.model.length - 1);
             event.accepted = true;
         } else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
             const index = event.key - Qt.Key_1;
             if (index < root.model.length) {
-                root.currentIndex = index;
+                root.choose(index);
                 event.accepted = true;
             }
         }

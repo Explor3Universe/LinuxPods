@@ -3,13 +3,9 @@
 // Icon.qml
 import QtQuick 2.15
 
+// The SF Symbols font this used to load is not shipped (non-free), so the
+// icon text is rendered with the default font.
 Text {
     property string icon: ""
-    font.family: iconFont.name
     text: icon
-
-    FontLoader {
-        id: iconFont
-        source: "qrc:/icons/assets/fonts/SF-Symbols-6.ttf"
-    }
 }
