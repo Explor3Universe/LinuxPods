@@ -41,8 +41,8 @@ Protocol (AAP) over Bluetooth L2CAP.
 
 This package ships the headless daemon (linuxpods-daemon), its user
 service, the D-Bus session activation file, and the linuxpods
-command-line client. On KDE Plasma the companion widget package
-(linuxpods-plasmoid) is installed along with it.
+command-line client. On KDE Plasma the companion widget package is
+installed along with it.
 
 Features:
   * Battery status (left earbud, right earbud, case, headset)
