@@ -1,22 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 Name:           linuxpods
-Version:        1.0.2
-Release:        5%{?dist}
-Summary:        AirPods control daemon and KDE Plasma 6 widget
+Version:        1.0.3
+Release:        1%{?dist}
+Summary:        AirPods battery monitor and control daemon
 
 License:        GPL-3.0-or-later
 URL:            https://github.com/Explor3Universe/LinuxPods
 # Reproduce from the checksum-pinned upstream tag with:
-# python3 linuxpods-prepare-source.py 1.0.2
+# python3 linuxpods-prepare-source.py 1.0.3
 # See linuxpods-source-notes.md for the complete exclusion list.
 Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}-fedora.tar.gz
 Source1:        %{name}-prepare-source.py
 Source2:        %{name}-source-notes.md
 Source3:        %{name}-smoke-test.py
-# Don't link the GUI-only MIT QR-Code-generator into the headless daemon.
-Patch0:         linuxpods-no-qr-in-daemon.patch
-Patch1:         linuxpods-docs.patch
 
 BuildRequires:  cmake >= 3.16
 BuildRequires:  gcc-c++
@@ -33,6 +30,8 @@ BuildRequires:  glib2
 
 Requires:       bluez
 Requires:       dbus-common
+# The Plasma 6 widget is the graphical front end; pull it in on Plasma only.
+Recommends:     (%{name}-plasmoid if plasma-workspace)
 
 %description
 LinuxPods is a native Linux backend for Apple AirPods that exposes
@@ -42,8 +41,8 @@ Protocol (AAP) over Bluetooth L2CAP.
 
 This package ships the headless daemon (linuxpods-daemon), its user
 service, the D-Bus session activation file, and the linuxpods
-command-line client. Install the companion KDE Plasma 6 widget package
-for the native system tray interface.
+command-line client. On KDE Plasma the companion widget package
+(linuxpods-plasmoid) is installed along with it.
 
 Features:
   * Battery status (left earbud, right earbud, case, headset)
@@ -54,7 +53,7 @@ Features:
   * Command-line control tool (linuxpods)
 
 %package        plasmoid
-Summary:        KDE Plasma 6 system tray widget for LinuxPods
+Summary:        KDE Plasma 6 widget for LinuxPods
 BuildArch:      noarch
 # A noarch widget must not require the build machine's architecture.
 Requires:       %{name} = %{version}-%{release}
@@ -63,13 +62,16 @@ Requires:       plasma5support
 Requires:       /usr/bin/gdbus
 
 %description    plasmoid
-Native KDE Plasma 6 system tray widget for LinuxPods. Provides a
-compact tray icon with battery percentage and a full popup with noise
-control, feature toggles, and settings. Communicates with
-linuxpods-daemon over D-Bus.
+Native KDE Plasma 6 widget for LinuxPods, for a panel or the system
+tray. Its icon shows the battery level, and a popup provides battery
+percentages, noise control, feature toggles and settings. Communicates
+with linuxpods-daemon over D-Bus.
+
+Add it from the Plasma widget list, or enable it in the system tray
+settings; it is not added automatically.
 
 %prep
-%autosetup -n LinuxPods-%{version} -p1
+%autosetup -n LinuxPods-%{version}
 cp -p %{SOURCE2} .
 
 %conf
@@ -117,6 +119,13 @@ dbus-run-session -- %{__python3} %{SOURCE3} %{buildroot}%{_bindir}
 %{_datadir}/plasma/plasmoids/io.github.Explor3Universe.LinuxPods/
 
 %changelog
+* Mon Nov 30 2026 Nikita Sizikov <nixs.code@gmail.com> - 1.0.3-1
+- Update to 1.0.3: daemon reliability fixes, a battery bar on the widget
+  icon, "linuxpods status" and meaningful command-line exit codes
+- Drop both patches, merged upstream
+- Recommend the Plasma widget when Plasma is installed
+- The widget is no longer added to the system tray automatically
+
 * Wed Oct 07 2026 Nikita Sizikov <nixs.code@gmail.com> - 1.0.2-5
 - Prepare reproducible Fedora sources before SRPM creation (rhbz#2456922)
 - Include the checksum-pinned repacking script and source/license notes

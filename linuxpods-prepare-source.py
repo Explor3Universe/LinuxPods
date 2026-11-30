@@ -13,21 +13,24 @@ import tempfile
 from urllib.request import urlopen
 
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 UPSTREAM_URL = (
     f"https://github.com/Explor3Universe/LinuxPods/archive/v{VERSION}/"
     f"linuxpods-{VERSION}.tar.gz"
 )
-UPSTREAM_SHA256 = "61d778de1adadf5aa981f2ab3505cea41e10c4e4619ad7a2d09b02384ff606bc"
+UPSTREAM_SHA256 = "9391b23e9dc29a703310e0cce1c83197add8aaacee18ceb50605616c2ab31bc1"
 ARCHIVE_ROOT = f"LinuxPods-{VERSION}"
 
 # The Fedora build uses the daemon, CLI and Plasma widget only.
 EXCLUDED_DIRECTORIES = (
-    "design", "docs", "src/assets", "src/thirdparty", "src/translations",
+    "design", "docs", "packaging", "src/assets", "src/thirdparty", "src/translations",
 )
 EXCLUDED_FILES = {
     # Packaging is supplied separately in the SRPM.
     ".gitignore", "build.sh", "linuxpods.spec", "linuxpods.rpmlintrc",
+    "linuxpods-prepare-source.py", "linuxpods-smoke-test.py", "linuxpods-source-notes.md",
+    # Patches of the 1.0.2 package, already part of this release.
+    "linuxpods-docs.patch", "linuxpods-no-qr-in-daemon.patch",
     "src/main.cpp", "src/trayiconmanager.cpp", "src/trayiconmanager.h",
     "src/QRCodeImageProvider.hpp",
 }

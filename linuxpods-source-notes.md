@@ -18,33 +18,34 @@ Run the script supplied as Source1, before creating an SRPM or uploading
 sources to Fedora's lookaside cache:
 
 ```sh
-python3 linuxpods-prepare-source.py 1.0.2
+python3 linuxpods-prepare-source.py 1.0.3
 ```
 
 The script downloads:
 
 ```
-https://github.com/Explor3Universe/LinuxPods/archive/v1.0.2/linuxpods-1.0.2.tar.gz
+https://github.com/Explor3Universe/LinuxPods/archive/v1.0.3/linuxpods-1.0.3.tar.gz
 ```
 
 It requires this upstream SHA256:
 
 ```
-61d778de1adadf5aa981f2ab3505cea41e10c4e4619ad7a2d09b02384ff606bc
+9391b23e9dc29a703310e0cce1c83197add8aaacee18ceb50605616c2ab31bc1
 ```
 
-To work offline, pass `--upstream-archive /path/to/linuxpods-1.0.2.tar.gz`.
+To work offline, pass `--upstream-archive /path/to/linuxpods-1.0.3.tar.gz`.
 Use `--output-dir /path/to/SOURCES` to choose the destination.
 
-The result is `linuxpods-1.0.2-fedora.tar.gz`. Entries are sorted, owner/group
+The result is `linuxpods-1.0.3-fedora.tar.gz`. Entries are sorted, owner/group
 metadata is normalized, and the gzip header has no filename or timestamp.
 Retained files preserve their upstream contents, permissions and timestamps.
-The script does not apply patches or add license declarations.
+The script does not apply patches or add license declarations. The package
+carries no patches.
 
 The repacked archive's SHA256 is:
 
 ```
-3332e071bd93712a35f7a2b2ee5758b42edf3c9251667101003d4b2972c2899f
+224262c615d011f6a9468918c031cb12ff78c569b5aecce6b015f6045d427c45
 ```
 
 ## Excluded content
@@ -52,12 +53,13 @@ The repacked archive's SHA256 is:
 | Paths | Reason |
 | --- | --- |
 | `src/assets/` | Standalone GUI artwork and desktop/AppStream metadata, unused by the Plasma widget. No distribution rights are assumed for product images. |
-| `src/thirdparty/` | MIT-licensed QR-Code-generator, used only by the standalone GUI. The CMake patch removes it from the daemon target. |
+| `src/thirdparty/` | MIT-licensed QR-Code-generator, used only by the standalone GUI. The daemon target does not compile or link it. |
 | `src/translations/`, `src/*.qml` | Standalone GUI translations and QML. |
 | `src/main.cpp`, `src/trayiconmanager.*`, `src/QRCodeImageProvider.hpp` | Standalone GUI entry point, tray integration and QR image provider. |
 | `design/` | Design mockups, not build or runtime inputs. |
 | `docs/` | Protocol research notes and an auxiliary key-extraction script, not build or runtime inputs. |
-| `.gitignore`, `build.sh`, `linuxpods.spec`, `linuxpods.rpmlintrc` | Upstream repository/packaging helpers; the maintained Fedora packaging inputs are supplied separately in the SRPM. |
+| `.gitignore`, `build.sh`, `linuxpods.spec`, `linuxpods.rpmlintrc`, `linuxpods-prepare-source.py`, `linuxpods-smoke-test.py`, `linuxpods-source-notes.md`, `packaging/` | Upstream repository/packaging helpers; the maintained Fedora packaging inputs are supplied separately in the SRPM. |
+| `linuxpods-docs.patch`, `linuxpods-no-qr-in-daemon.patch` | Patches of the 1.0.2 package that are still present in the tag. Their changes are part of the 1.0.3 sources, so they are not applied. |
 
 These files are absent from Source0 itself, not just deleted during `%prep`.
 The upstream git tag is unchanged. All sources needed for the daemon, CLI
@@ -75,8 +77,14 @@ non-noarch packages.
 
 The systemd user unit uses `%systemd_user_post`, `%systemd_user_preun`, and
 `%systemd_user_postun_with_restart` in their corresponding scriptlets.
-No service preset is shipped. Enable the daemon with
-`systemctl --user enable --now linuxpods-daemon`.
+No service preset is shipped. The daemon is started on demand through D-Bus
+activation; `systemctl --user enable --now linuxpods-daemon` starts it at
+login.
+
+`linuxpods` carries `Recommends: (linuxpods-plasmoid if plasma-workspace)`,
+so the widget is installed with it on Plasma systems only. The widget is not
+enabled in the system tray by default and never starts the daemon unless the
+user has added it.
 
 The systemd warning from fedora-review 0.12.0 can be reproduced even when
 the RPM scriptlets match these macros' expansions exactly. Inspect the
