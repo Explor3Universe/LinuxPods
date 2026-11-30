@@ -160,8 +160,23 @@ ColumnLayout {
                         // asynchronously, after onNoiseModeChanged cleared the flag.
                         // Also require a real change, or a backend sync re-sends the
                         // command in a loop that pins plasmashell at ~100% CPU.
-                        if (!updating && fullRep.b && currentIndex !== fullRep.b.noiseMode)
+                        if (!updating && fullRep.b && currentIndex !== fullRep.b.noiseMode) {
                             fullRep.b.setNoise(currentIndex);
+                            noiseResync.restart();
+                        }
+                    }
+
+                    // Mode not supported / command lost: show the real mode again.
+                    Timer {
+                        id: noiseResync
+                        interval: 4000
+                        onTriggered: {
+                            if (fullRep.b && noiseBar.currentIndex !== fullRep.b.noiseMode) {
+                                noiseBar.updating = true;
+                                noiseBar.currentIndex = fullRep.b.noiseMode;
+                                noiseBar.updating = false;
+                            }
+                        }
                     }
 
                     PC3.TabButton { text: i18n("Off") }
@@ -179,8 +194,17 @@ ColumnLayout {
                         Layout.fillWidth: true
                         from: 0; to: 100; stepSize: 1
                         value: fullRep.b ? fullRep.b.adaptiveLevel : 50
+                        Accessible.name: i18n("Adaptive noise level")
                         onPressedChanged: if (!pressed && fullRep.b)
                             fullRep.b.setAdaptive(value)
+                        // Keyboard / wheel changes don't press the slider.
+                        onMoved: if (!pressed) adaptiveDebounce.restart()
+
+                        Timer {
+                            id: adaptiveDebounce
+                            interval: 400
+                            onTriggered: if (fullRep.b) fullRep.b.setAdaptive(adSlider.value)
+                        }
                     }
                     PC3.Label {
                         text: Math.round(adSlider.value) + "%"
@@ -223,18 +247,32 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.topMargin: Kirigami.Units.smallSpacing
                     Layout.bottomMargin: Kirigami.Units.smallSpacing
-                    PC3.Label { Layout.fillWidth: true; text: i18n("Pause when removed") }
+                    PC3.Label { id: earLabel; Layout.fillWidth: true; text: i18n("Pause when removed") }
                     PC3.ComboBox {
+                        id: earCombo
                         model: [i18n("One ear"), i18n("Both"), i18n("Never")]
                         currentIndex: fullRep.b ? fullRep.b.earBehavior : 0
-                        onActivated: (i) => { if (fullRep.b) fullRep.b.setEarBeh(i) }
+                        Accessible.name: earLabel.text
+                        onActivated: (i) => {
+                            if (fullRep.b) fullRep.b.setEarBeh(i);
+                            earResync.restart();
+                        }
+
+                        Timer {
+                            id: earResync
+                            interval: 4000
+                            onTriggered: {
+                                if (fullRep.b && earCombo.currentIndex !== fullRep.b.earBehavior)
+                                    earCombo.currentIndex = Qt.binding(() => fullRep.b ? fullRep.b.earBehavior : 0);
+                            }
+                        }
                     }
                 }
 
-                Kirigami.Separator { Layout.fillWidth: true }
-                FeatureRow { text: i18n("Notifications"); checked: fullRep.b ? fullRep.b.notifications : false; onToggled: { if (fullRep.b) fullRep.b.setNotif(checked) } }
-                Kirigami.Separator { Layout.fillWidth: true }
-                FeatureRow { text: i18n("Auto-start"); checked: fullRep.b ? fullRep.b.autoStart : false; onToggled: { if (fullRep.b) fullRep.b.setAutoSt(checked) } }
+                // No "Notifications" switch: the daemon has no notification
+                // support (that lived in the standalone GUI). No "Auto-start"
+                // switch: it wrote an XDG autostart entry that started a second
+                // daemon next to the systemd unit / D-Bus activation.
                 Kirigami.Separator { Layout.fillWidth: true }
                 FeatureRow { text: i18n("Cross-device"); checked: fullRep.b ? fullRep.b.crossDevice : false; onToggled: { if (fullRep.b) fullRep.b.setCross(checked) } }
             }

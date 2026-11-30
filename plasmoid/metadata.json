@@ -7,9 +7,9 @@
                 "Name": "LinuxPods Contributors"
             }
         ],
-        "Category": "Hardware",
+        "Category": "System Information",
         "Description": "AirPods battery, noise control, and feature management for Linux",
-        "EnabledByDefault": true,
+        "EnabledByDefault": false,
         "Icon": "audio-headphones",
         "Id": "io.github.Explor3Universe.LinuxPods",
         "License": "GPL-3.0-or-later",

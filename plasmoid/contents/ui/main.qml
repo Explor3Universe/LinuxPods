@@ -29,11 +29,9 @@ PlasmoidItem {
         return i18n("Connected");
     }
 
-    badgeText: _backend.connected && _backend.minBattery > 0
-        ? _backend.minBattery + "%"
-        : ""
-
-    compactRepresentation: CompactRepresentation { plasmoidItem: root }
+    // Battery is shown as a bar under the icon (see CompactRepresentation),
+    // not as a text badge.
+    compactRepresentation: CompactRepresentation { plasmoidItem: root; backend: _backend }
     fullRepresentation: FullRepresentation {}
     // NO preferredRepresentation — system tray requires it unset
     // to handle click-to-expand

@@ -54,6 +54,15 @@ Item {
         if (headsetAvailable) return headsetLevel;
         return 0;
     }
+    // Charging state of the component minBattery refers to.
+    readonly property bool minCharging: {
+        if (leftAvailable && rightAvailable)
+            return leftLevel <= rightLevel ? leftCharging : rightCharging;
+        if (leftAvailable) return leftCharging;
+        if (rightAvailable) return rightCharging;
+        if (headsetAvailable) return headsetCharging;
+        return false;
+    }
 
     // ── Commands (gdbus uses plain values, NOT dbus-send int32: syntax) ──
     function setNoise(m)    { _call("SetNoiseControlMode", m); }
@@ -106,7 +115,10 @@ Item {
             let out = data["stdout"] || "";
             let code = data["exit code"];
             if (code !== undefined && code !== 0) {
+                // Daemon gone: drop the old values, otherwise the popup keeps
+                // showing "Connected" and stale battery levels.
                 backend._ok = false;
+                backend._d = ({});
                 return;
             }
             let newData = backend._parse(out);
@@ -135,19 +147,70 @@ Item {
         }
     }
 
+    // Parse `gdbus call ... GetAll` output, i.e. GVariant text such as
+    //   ({'Connected': <true>, 'DeviceName': <"Nick's AirPods">, 'LeftBatteryLevel': <byte 0x55>},)
+    // Strings may use '...' or "..." with backslash escapes and may contain
+    // ':', ',', '<' or '>', so this scans quotes instead of using a regex.
+    function _unquote(q) {
+        let out = "";
+        for (let i = 1; i < q.length - 1; i++) {
+            let c = q[i];
+            if (c === "\\" && i + 1 < q.length - 1) {
+                i++;
+                c = q[i];
+                if (c === "n") c = "\n";
+                else if (c === "t") c = "\t";
+            }
+            out += c;
+        }
+        return out;
+    }
+
+    function _value(v) {
+        if (v === "true") return true;
+        if (v === "false") return false;
+        if (v.length >= 2 && (v[0] === "'" || v[0] === '"')) return _unquote(v);
+        let m = v.match(/^(?:byte|int16|uint16|int32|uint32|int64|uint64|double)\s+(.+)$/);
+        if (m) v = m[1];
+        if (/^0x[0-9a-fA-F]+$/.test(v)) return parseInt(v, 16);
+        let n = Number(v);
+        return isNaN(n) ? v : n;
+    }
+
     function _parse(text) {
         let r = {};
-        let re = /'([^']+)':\s*<([^>]*)>/g;
-        let m;
-        while ((m = re.exec(text)) !== null) {
-            let k = m[1], v = m[2].trim();
-            if (v === "true") r[k] = true;
-            else if (v === "false") r[k] = false;
-            else if (v.startsWith("'")) r[k] = v.slice(1, -1);
-            else if (v.startsWith("byte 0x")) r[k] = parseInt(v.substring(5), 16);
-            else if (v.startsWith("byte ")) r[k] = parseInt(v.substring(5));
-            else if (v.startsWith("int32 ")) r[k] = parseInt(v.substring(6));
-            else { let n = Number(v); r[k] = isNaN(n) ? v : n; }
+        let i = 0;
+        const n = text.length;
+        // Returns the quoted token starting at text[i] and moves i past it.
+        function quoted() {
+            const q = text[i];
+            const start = i;
+            i++;
+            while (i < n && text[i] !== q) {
+                if (text[i] === "\\") i++;
+                i++;
+            }
+            i++;
+            return text.substring(start, i);
+        }
+        while (i < n) {
+            const c = text[i];
+            if (c !== "'" && c !== '"') { i++; continue; }
+            const key = _unquote(quoted());
+            while (i < n && (text[i] === " " || text[i] === ":")) i++;
+            if (text[i] !== "<") continue;
+            i++;
+            const vs = i;
+            let depth = 1;
+            while (i < n) {
+                const ch = text[i];
+                if (ch === "'" || ch === '"') { quoted(); continue; }
+                if (ch === "<") depth++;
+                else if (ch === ">" && --depth === 0) break;
+                i++;
+            }
+            r[key] = _value(text.substring(vs, i).trim());
+            i++;
         }
         return r;
     }
