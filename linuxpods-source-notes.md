@@ -18,25 +18,25 @@ Run the script supplied as Source1, before creating an SRPM or uploading
 sources to Fedora's lookaside cache:
 
 ```sh
-python3 linuxpods-prepare-source.py 1.0.4
+python3 linuxpods-prepare-source.py 1.0.5
 ```
 
 The script downloads:
 
 ```
-https://github.com/Explor3Universe/LinuxPods/archive/v1.0.4/linuxpods-1.0.4.tar.gz
+https://github.com/Explor3Universe/LinuxPods/archive/v1.0.5/linuxpods-1.0.5.tar.gz
 ```
 
 It requires this upstream SHA256:
 
 ```
-fc9314e77c74cd60f3d27056e60ed1398d27813a3561191a56b9190b93803f45
+d3d09ddd20db6db7778a00757f72bc89e85dc5ef7828369080f5499b823e37bb
 ```
 
-To work offline, pass `--upstream-archive /path/to/linuxpods-1.0.4.tar.gz`.
+To work offline, pass `--upstream-archive /path/to/linuxpods-1.0.5.tar.gz`.
 Use `--output-dir /path/to/SOURCES` to choose the destination.
 
-The result is `linuxpods-1.0.4-fedora.tar.gz`. Entries are sorted, owner/group
+The result is `linuxpods-1.0.5-fedora.tar.gz`. Entries are sorted, owner/group
 metadata is normalized, and the gzip header has no filename or timestamp.
 Retained files preserve their upstream contents, permissions and timestamps.
 The script does not apply patches or add license declarations. The package
@@ -45,7 +45,7 @@ carries no patches.
 The repacked archive's SHA256 is:
 
 ```
-04660d0823c1909fb736d07e3da8b1a7ef2171b1e99e6a825d7a90367b8ea07b
+983699a65fea6e645f36e22015930cd6ecd0de7fb9b980b12b35b090e4311d69
 ```
 
 ## Excluded content

@@ -13,12 +13,12 @@ import tempfile
 from urllib.request import urlopen
 
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 UPSTREAM_URL = (
     f"https://github.com/Explor3Universe/LinuxPods/archive/v{VERSION}/"
     f"linuxpods-{VERSION}.tar.gz"
 )
-UPSTREAM_SHA256 = "fc9314e77c74cd60f3d27056e60ed1398d27813a3561191a56b9190b93803f45"
+UPSTREAM_SHA256 = "d3d09ddd20db6db7778a00757f72bc89e85dc5ef7828369080f5499b823e37bb"
 ARCHIVE_ROOT = f"LinuxPods-{VERSION}"
 
 # The Fedora build uses the daemon, CLI and Plasma widget only.
