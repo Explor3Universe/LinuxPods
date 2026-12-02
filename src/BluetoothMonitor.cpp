@@ -115,12 +115,10 @@ bool BluetoothMonitor::checkAlreadyConnectedDevices()
         if (deviceProps.isEmpty() || !isAirPods(deviceProps))
             continue;
 
-        // Only once BlueZ has resolved the services: connecting the AAP
-        // channel earlier fails with "Cannot connect to remote profile".
-        // If services are not resolved yet, the ServicesResolved=true
-        // PropertiesChanged signal will report the device later.
-        if (!deviceProps.value("Connected").toBool()
-            || !deviceProps.value("ServicesResolved", true).toBool())
+        // Do not wait for ServicesResolved here: BlueZ only sets it after a
+        // service browse, which does not happen when the AirPods connect on
+        // their own. The service retries if the AAP channel is not ready yet.
+        if (!deviceProps.value("Connected").toBool())
             continue;
 
         const QString macAddress = deviceProps.value("Address").toString();
@@ -212,19 +210,20 @@ void BluetoothMonitor::onPropertiesChanged(const QString &interface, const QVari
 
     const bool connected = hasConnected ? changedProps.value("Connected").toBool()
                                         : props.value("Connected").toBool();
-    // BlueZ < 5.43 has no ServicesResolved property: treat as resolved.
-    const bool resolved = hasResolved ? changedProps.value("ServicesResolved").toBool()
-                                      : props.value("ServicesResolved", true).toBool();
+    const bool nowResolved = hasResolved && changedProps.value("ServicesResolved").toBool();
 
     if (hasConnected && !connected)
     {
         emit deviceDisconnected(macAddress, deviceName);
         LOG_DEBUG("AirPods device disconnected:" << macAddress << " Name:" << deviceName);
     }
-    else if (connected && resolved)
+    else if (connected && (hasConnected || nowResolved))
     {
-        // Reported once services are resolved (ServicesResolved=true), or on
-        // Connected=true if BlueZ already had them resolved.
+        // Reported on Connected=true, and again when BlueZ finishes resolving
+        // the services, which is the moment an AAP attempt that came too
+        // early can succeed. ServicesResolved alone is not required: BlueZ
+        // never sets it for connections the AirPods initiate themselves.
+        // The service ignores the second report while an attempt is running.
         emit deviceConnected(macAddress, deviceName);
         LOG_DEBUG("AirPods device connected:" << macAddress << " Name:" << deviceName);
     }

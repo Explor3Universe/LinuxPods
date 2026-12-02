@@ -37,8 +37,8 @@ LinuxPodsService::LinuxPodsService(bool debugMode, QObject *parent)
     // Bluetooth switched back on: resume the BLE scan that paused itself.
     connect(m_monitor, &BluetoothMonitor::adapterAvailable, this, [this]() {
         QTimer::singleShot(1500, this, [this]() {
-            if (!isConnected())
-                startBleScanIfUseful();
+            if (!isConnected() && !m_deviceInfo->magicAccIRK().isEmpty())
+                m_bleManager->restartScan();
         });
     });
 
@@ -401,7 +401,11 @@ void LinuxPodsService::onSystemWakingUp()
         });
     }
 
-    m_monitor->checkAlreadyConnectedDevices();
+    // With a working link there is nothing to look for; re-reporting every
+    // connected AirPods device would make two of them steal the link from
+    // each other.
+    if (!isConnected())
+        m_monitor->checkAlreadyConnectedDevices();
 }
 
 void LinuxPodsService::onMediaStateChanged(MediaController::MediaState state)
@@ -523,18 +527,27 @@ bool LinuxPodsService::connectToDevice(const QBluetoothDeviceInfo &device)
     }
     // BlueZ can report one connection twice (Connected=true, then
     // ServicesResolved=true); don't restart an attempt that is in flight.
+    // An attempt that already failed is only waiting for its retry timer:
+    // a new report (services just got resolved) retries right away instead.
     if (m_socket && m_connectingAddress == device.address()
-        && m_socket->state() != QBluetoothSocket::SocketState::UnconnectedState)
+        && m_socket->state() != QBluetoothSocket::SocketState::UnconnectedState
+        && !m_socket->property("lpFailed").toBool())
     {
         LOG_DEBUG("[connect] Already connecting to: " << device.address().toString());
         return false;
     }
 
-    LOG_INFO("[connect] Connecting to " << device.address().toString());
+    // After the fast retries are used up, attempts repeat every 30 s for as
+    // long as the device stays connected: keep those out of the journal.
+    const bool slowRetry = m_retryCount > m_retryAttempts;
+    if (slowRetry)
+        LOG_DEBUG("[connect] Connecting to " << device.address().toString());
+    else
+        LOG_INFO("[connect] Connecting to " << device.address().toString());
 
     if (m_socket)
     {
-        LOG_INFO("[connect] Closing old socket");
+        LOG_DEBUG("[connect] Closing old socket");
         closeSocket();
     }
 
@@ -574,7 +587,10 @@ bool LinuxPodsService::connectToDevice(const QBluetoothDeviceInfo &device)
                 &QBluetoothSocket::errorOccurred),
             this, [this, device, sock, generation](QBluetoothSocket::SocketError error) {
         if (sock != m_socket) return;
-        LOG_ERROR("[connect] Socket error: " << error << " " << sock->errorString());
+        if (m_retryCount > m_retryAttempts && !sock->property("lpWasConnected").toBool())
+            LOG_DEBUG("[connect] Socket error: " << error << " " << sock->errorString());
+        else
+            LOG_ERROR("[connect] Socket error: " << error << " " << sock->errorString());
 
         // Errors on an established link end in disconnected(), handled above.
         if (sock->property("lpWasConnected").toBool()) return;
@@ -665,13 +681,18 @@ void LinuxPodsService::sendHandshake()
 bool LinuxPodsService::writePacketToSocket(const QByteArray &packet,
                                            const QString &logMessage)
 {
-    if (m_socket && m_socket->isOpen())
+    // isOpen() is already true while the socket is still connecting.
+    if (isConnected())
     {
-        m_socket->write(packet);
-        LOG_DEBUG(logMessage << packet.toHex());
-        return true;
+        if (m_socket->write(packet) == packet.size())
+        {
+            LOG_DEBUG(logMessage << packet.toHex());
+            return true;
+        }
+        LOG_ERROR("Writing to the AirPods failed: " << m_socket->errorString());
+        return false;
     }
-    LOG_ERROR("Socket not open, cannot write packet");
+    LOG_DEBUG("Not connected, packet not sent");
     return false;
 }
 

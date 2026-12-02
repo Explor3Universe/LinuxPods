@@ -77,7 +77,7 @@ bool PulseAudioController::connectContext()
 
     if (pa_context_connect(m_context, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0)
     {
-        LOG_WARN("Failed to connect to PulseAudio: " << pa_strerror(pa_context_errno(m_context)));
+        LOG_DEBUG("Failed to connect to PulseAudio: " << pa_strerror(pa_context_errno(m_context)));
         releaseContext();
         pa_threaded_mainloop_unlock(m_mainloop);
         return false;
@@ -90,7 +90,7 @@ bool PulseAudioController::connectContext()
             break;
         if (!PA_CONTEXT_IS_GOOD(state))
         {
-            LOG_WARN("PulseAudio context failed: " << pa_strerror(pa_context_errno(m_context)));
+            LOG_DEBUG("PulseAudio context failed: " << pa_strerror(pa_context_errno(m_context)));
             releaseContext();
             pa_threaded_mainloop_unlock(m_mainloop);
             return false;
@@ -109,9 +109,14 @@ void PulseAudioController::scheduleReconnect()
     if (m_shuttingDown || m_reconnectPending || !m_mainloop)
         return;
     m_reconnectPending = true;
+    const bool quiet = m_reconnectDelayMs >= 60000;
     m_reconnectDelayMs = m_reconnectDelayMs == 0 ? 2000 : qMin(m_reconnectDelayMs * 2, 60000);
-    LOG_WARN("PulseAudio/PipeWire not reachable, reconnecting in "
-             << m_reconnectDelayMs / 1000 << " s");
+    if (quiet)
+        LOG_DEBUG("PulseAudio/PipeWire not reachable, reconnecting in "
+                  << m_reconnectDelayMs / 1000 << " s");
+    else
+        LOG_WARN("PulseAudio/PipeWire not reachable, reconnecting in "
+                 << m_reconnectDelayMs / 1000 << " s");
     QTimer::singleShot(m_reconnectDelayMs, this, [this]() {
         m_reconnectPending = false;
         if (connectContext())

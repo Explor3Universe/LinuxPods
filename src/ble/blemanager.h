@@ -74,6 +74,9 @@ public:
 
     void startScan();
     void stopScan();
+    // Start again even if the agent still reports an active scan (an adapter
+    // that was powered off and on keeps the agent "active" without scanning).
+    void restartScan();
     bool isScanning() const;
 
 private slots:

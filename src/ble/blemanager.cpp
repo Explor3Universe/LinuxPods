@@ -142,6 +142,20 @@ void BleManager::stopScan()
     discoveryAgent->stop();
 }
 
+void BleManager::restartScan()
+{
+    scanWanted = true;
+    restartDelayMs = 0;
+    if (discoveryAgent->isActive())
+    {
+        LOG_DEBUG("Restarting BLE scan...");
+        discoveryAgent->stop();
+        restartTimer->start(500);
+        return;
+    }
+    startScan();
+}
+
 bool BleManager::isScanning() const
 {
     return discoveryAgent->isActive();
