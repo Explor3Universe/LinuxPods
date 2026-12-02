@@ -79,8 +79,6 @@ Item {
     // ═══════════════════════════════════════════════════════════════
     property var _d: ({})
     property bool _ok: false
-    property int _seq: 0
-
     function _get(k, fb) { return (k in _d) ? _d[k] : fb; }
 
     readonly property string _base: "gdbus call --session"
@@ -88,22 +86,25 @@ Item {
         + " -o /io/github/Explor3Universe/LinuxPods"
         + " -m io.github.Explor3Universe.LinuxPods.Manager."
 
+    readonly property string _pollCmd: "gdbus call --session"
+        + " -d io.github.Explor3Universe.LinuxPods"
+        + " -o /io/github/Explor3Universe/LinuxPods"
+        + " -m org.freedesktop.DBus.Properties.GetAll"
+        + " io.github.Explor3Universe.LinuxPods.Manager"
+
+    // Source names must stay the same between runs. The data source keeps
+    // one entry per name it has ever seen and never drops it, so a unique
+    // name per call (a counter suffix) made every poll a little slower than
+    // the one before and grew plasmashell's memory for as long as it ran.
+    // A source is disconnected when its result arrives; connecting it again
+    // runs the command again. While a run is still in flight, connectSource()
+    // is a no-op, so slow replies cannot pile up either.
     function _call(method, arg) {
-        _seq++;
-        let cmd = _base + method + " " + arg + " #" + _seq;
-        console.log("[LinuxPods] CMD: " + cmd);
-        cmdDs.connectSource(cmd);
+        cmdDs.connectSource(_base + method + " " + arg);
     }
 
     function _poll() {
-        _seq++;
-        let cmd = "gdbus call --session"
-            + " -d io.github.Explor3Universe.LinuxPods"
-            + " -o /io/github/Explor3Universe/LinuxPods"
-            + " -m org.freedesktop.DBus.Properties.GetAll"
-            + " io.github.Explor3Universe.LinuxPods.Manager"
-            + " #" + _seq;
-        pollDs.connectSource(cmd);
+        pollDs.connectSource(_pollCmd);
     }
 
     P5Support.DataSource {
