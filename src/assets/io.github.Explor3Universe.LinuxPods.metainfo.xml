@@ -39,6 +39,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="1.0.4" date="2026-12-02">
+      <description>
+        <p>Fix AirPods that connect on their own (out of the case, after resume) showing as disconnected, and the Plasma widget making plasmashell slower the longer it ran.</p>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-11-30">
       <description>
         <p>Reliability release: connection handling, audio profile and auto-pause fixes, BLE scanning that survives Bluetooth being switched off, a battery bar on the Plasma widget icon and a status command for the CLI.</p>
