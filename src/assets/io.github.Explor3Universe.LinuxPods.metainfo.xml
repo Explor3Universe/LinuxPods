@@ -39,6 +39,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="1.0.5" date="2026-12-02">
+      <description>
+        <p>The Plasma widget no longer shows the Conversational Awareness, Hearing Aid and Cross-device switches.</p>
+      </description>
+    </release>
     <release version="1.0.4" date="2026-12-02">
       <description>
         <p>Fix AirPods that connect on their own (out of the case, after resume) showing as disconnected, and the Plasma widget making plasmashell slower the longer it ran.</p>
