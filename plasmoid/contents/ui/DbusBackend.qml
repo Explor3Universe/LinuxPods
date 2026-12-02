@@ -33,8 +33,6 @@ Item {
     readonly property int adaptiveLevel: _get("AdaptiveNoiseLevel", 50)
 
     // ── Toggles ─────────────────────────────────────────────────────
-    readonly property bool conversationalAwareness: _get("ConversationalAwareness", false)
-    readonly property bool hearingAid: _get("HearingAidEnabled", false)
     readonly property bool oneBudANC: _get("OneBudANCMode", false)
 
     // ── Settings ────────────────────────────────────────────────────
@@ -42,7 +40,6 @@ Item {
     readonly property bool notifications: _get("NotificationsEnabled", true)
     readonly property bool autoStart: _get("AutoStartEnabled", false)
     readonly property int retries: _get("RetryAttempts", 3)
-    readonly property bool crossDevice: _get("CrossDeviceEnabled", false)
 
     // ── Convenience ─────────────────────────────────────────────────
     readonly property bool available: _ok
@@ -67,14 +64,11 @@ Item {
     // ── Commands (gdbus uses plain values, NOT dbus-send int32: syntax) ──
     function setNoise(m)    { _call("SetNoiseControlMode", m); }
     function setAdaptive(l) { _call("SetAdaptiveNoiseLevel", l); }
-    function setCA(b)       { _call("SetConversationalAwareness", b); }
-    function setHA(b)       { _call("SetHearingAidEnabled", b); }
     function set1Bud(b)     { _call("SetOneBudANCMode", b); }
     function setEarBeh(i)   { _call("SetEarDetectionBehavior", i); }
     function setNotif(b)    { _call("SetNotificationsEnabled", b); }
     function setAutoSt(b)   { _call("SetAutoStartEnabled", b); }
     function setRetry(n)    { _call("SetRetryAttempts", n); }
-    function setCross(b)    { _call("SetCrossDeviceEnabled", b); }
 
     // ═══════════════════════════════════════════════════════════════
     property var _d: ({})

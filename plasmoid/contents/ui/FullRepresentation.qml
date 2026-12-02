@@ -225,11 +225,7 @@ ColumnLayout {
                 Kirigami.Heading { text: i18n("Features"); level: 5; opacity: 0.6; Layout.bottomMargin: Kirigami.Units.smallSpacing }
 
                 Kirigami.Separator { Layout.fillWidth: true }
-                FeatureRow { text: i18n("Conversational Awareness"); checked: fullRep.b ? fullRep.b.conversationalAwareness : false; onToggled: { if (fullRep.b) fullRep.b.setCA(checked) } }
-                Kirigami.Separator { Layout.fillWidth: true }
-                FeatureRow { text: i18n("Hearing Aid"); checked: fullRep.b ? fullRep.b.hearingAid : false; onToggled: { if (fullRep.b) fullRep.b.setHA(checked) } }
-                Kirigami.Separator { Layout.fillWidth: true }
-                FeatureRow { text: i18n("One Bud ANC"); checked: fullRep.b ? fullRep.b.oneBudANC : false; onToggled: { if (fullRep.b) fullRep.b.set1Bud(checked) } }
+                FeatureRow { text: i18n("One Bud ANC"); checked: fullRep.b ? fullRep.b.oneBudANC : false; onToggled: (checked) => { if (fullRep.b) fullRep.b.set1Bud(checked) } }
             }
 
             // ── Settings ────────────────────────────────────────
@@ -273,8 +269,6 @@ ColumnLayout {
                 // support (that lived in the standalone GUI). No "Auto-start"
                 // switch: it wrote an XDG autostart entry that started a second
                 // daemon next to the systemd unit / D-Bus activation.
-                Kirigami.Separator { Layout.fillWidth: true }
-                FeatureRow { text: i18n("Cross-device"); checked: fullRep.b ? fullRep.b.crossDevice : false; onToggled: { if (fullRep.b) fullRep.b.setCross(checked) } }
             }
 
             Item { Layout.preferredHeight: Kirigami.Units.largeSpacing }

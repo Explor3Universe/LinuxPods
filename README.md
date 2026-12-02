@@ -14,7 +14,6 @@ The backend derives from [LibrePods](https://github.com/kavishdevar/librepods).
 - Ear detection with auto-pause/play
 - Conversational Awareness
 - One Bud ANC mode
-- Hearing Aid mode
 - Native KDE Plasma 6 widget for the panel or system tray
 - D-Bus API for scripting and integration
 - CLI tool (`linuxpods`)
