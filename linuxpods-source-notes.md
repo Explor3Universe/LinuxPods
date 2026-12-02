@@ -18,25 +18,25 @@ Run the script supplied as Source1, before creating an SRPM or uploading
 sources to Fedora's lookaside cache:
 
 ```sh
-python3 linuxpods-prepare-source.py 1.0.3
+python3 linuxpods-prepare-source.py 1.0.4
 ```
 
 The script downloads:
 
 ```
-https://github.com/Explor3Universe/LinuxPods/archive/v1.0.3/linuxpods-1.0.3.tar.gz
+https://github.com/Explor3Universe/LinuxPods/archive/v1.0.4/linuxpods-1.0.4.tar.gz
 ```
 
 It requires this upstream SHA256:
 
 ```
-9391b23e9dc29a703310e0cce1c83197add8aaacee18ceb50605616c2ab31bc1
+fc9314e77c74cd60f3d27056e60ed1398d27813a3561191a56b9190b93803f45
 ```
 
-To work offline, pass `--upstream-archive /path/to/linuxpods-1.0.3.tar.gz`.
+To work offline, pass `--upstream-archive /path/to/linuxpods-1.0.4.tar.gz`.
 Use `--output-dir /path/to/SOURCES` to choose the destination.
 
-The result is `linuxpods-1.0.3-fedora.tar.gz`. Entries are sorted, owner/group
+The result is `linuxpods-1.0.4-fedora.tar.gz`. Entries are sorted, owner/group
 metadata is normalized, and the gzip header has no filename or timestamp.
 Retained files preserve their upstream contents, permissions and timestamps.
 The script does not apply patches or add license declarations. The package
@@ -45,7 +45,7 @@ carries no patches.
 The repacked archive's SHA256 is:
 
 ```
-224262c615d011f6a9468918c031cb12ff78c569b5aecce6b015f6045d427c45
+04660d0823c1909fb736d07e3da8b1a7ef2171b1e99e6a825d7a90367b8ea07b
 ```
 
 ## Excluded content
@@ -59,7 +59,6 @@ The repacked archive's SHA256 is:
 | `design/` | Design mockups, not build or runtime inputs. |
 | `docs/` | Protocol research notes and an auxiliary key-extraction script, not build or runtime inputs. |
 | `.gitignore`, `build.sh`, `linuxpods.spec`, `linuxpods.rpmlintrc`, `linuxpods-prepare-source.py`, `linuxpods-smoke-test.py`, `linuxpods-source-notes.md`, `packaging/` | Upstream repository/packaging helpers; the maintained Fedora packaging inputs are supplied separately in the SRPM. |
-| `linuxpods-docs.patch`, `linuxpods-no-qr-in-daemon.patch` | Patches of the 1.0.2 package that are still present in the tag. Their changes are part of the 1.0.3 sources, so they are not applied. |
 
 These files are absent from Source0 itself, not just deleted during `%prep`.
 The upstream git tag is unchanged. All sources needed for the daemon, CLI

@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 Name:           linuxpods
-Version:        1.0.3
+Version:        1.0.4
 Release:        1%{?dist}
 Summary:        AirPods battery monitor and control daemon
 
 License:        GPL-3.0-or-later
 URL:            https://github.com/Explor3Universe/LinuxPods
 # Reproduce from the checksum-pinned upstream tag with:
-# python3 linuxpods-prepare-source.py 1.0.3
+# python3 linuxpods-prepare-source.py 1.0.4
 # See linuxpods-source-notes.md for the complete exclusion list.
 Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}-fedora.tar.gz
 Source1:        %{name}-prepare-source.py
@@ -119,9 +119,10 @@ dbus-run-session -- %{__python3} %{SOURCE3} %{buildroot}%{_bindir}
 %{_datadir}/plasma/plasmoids/io.github.Explor3Universe.LinuxPods/
 
 %changelog
-* Mon Nov 30 2026 Nikita Sizikov <nixs.code@gmail.com> - 1.0.3-1
-- Update to 1.0.3: daemon reliability fixes, a battery bar on the widget
+* Wed Dec 02 2026 Nikita Sizikov <nixs.code@gmail.com> - 1.0.4-1
+- Update to 1.0.4: daemon reliability fixes, a battery bar on the widget
   icon, "linuxpods status" and meaningful command-line exit codes
+- Fix the widget making plasmashell slower the longer it ran
 - Drop both patches, merged upstream
 - Recommend the Plasma widget when Plasma is installed
 - The widget is no longer added to the system tray automatically
