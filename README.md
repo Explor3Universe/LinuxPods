@@ -2,6 +2,8 @@
 
 # LinuxPods
 
+![LinuxPods: battery, noise control and ear detection for AirPods in the KDE Plasma panel](docs/banner.png)
+
 Native AirPods integration for Linux. Battery monitoring, noise control, ear detection, and more — as a native KDE Plasma 6 system tray widget.
 
 Built on the reverse-engineered Apple Accessory Protocol (AAP) over L2CAP.
