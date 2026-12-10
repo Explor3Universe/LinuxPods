@@ -27,6 +27,13 @@ Tested on **AirPods Pro 2 USB-C (2024)**, Fedora 44 + KDE Plasma 6 + Wayland.
 Fedora 44 and newer:
 
 ```bash
+sudo dnf install linuxpods
+```
+
+On KDE Plasma the widget (`linuxpods-plasmoid`) is installed along with it.
+To install both packages explicitly:
+
+```bash
 sudo dnf install linuxpods linuxpods-plasmoid
 ```
 
