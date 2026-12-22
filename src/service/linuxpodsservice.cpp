@@ -434,6 +434,7 @@ void LinuxPodsService::onAirPodsSilent()
 
 void LinuxPodsService::onSystemGoingToSleep()
 {
+    m_sleptSinceBattery = true;
     if (m_bleManager->isScanning())
     {
         LOG_INFO("Stopping BLE scan before sleep");
@@ -841,6 +842,7 @@ void LinuxPodsService::parseData(const QByteArray &data)
     {
         m_deviceInfo->getBattery()->parsePacket(data);
         m_deviceInfo->updateBatteryStatus();
+        m_sleptSinceBattery = false;
         LOG_INFO("Battery status: " << m_deviceInfo->batteryStatus());
     }
     else if (data.size() == 10
@@ -928,10 +930,14 @@ void LinuxPodsService::handleDeviceDisconnected(const QBluetoothAddress &address
         m_phoneSocket->write(AirPodsPackets::Connection::AIRPODS_DISCONNECTED);
     }
 
-    // Levels are sent when they change: the last ones held until now.
-    if (!m_deviceInfo->batteryStatus().isEmpty())
+    // Levels are sent when they change: the last ones held until now, unless
+    // the link broke while the computer was asleep.
+    if (!m_deviceInfo->batteryStatus().isEmpty() && !m_sleptSinceBattery)
         m_deviceInfo->getBattery()->confirm();
     m_deviceInfo->resetConnection();
+    if (QDateTime::currentMSecsSinceEpoch()
+            - m_deviceInfo->getBattery()->updatedMs() > kSilenceMs)
+        onAirPodsSilent();
     m_silenceTimer.start();
     m_mediaController->handleDeviceDisconnected();
     saveLastBattery();

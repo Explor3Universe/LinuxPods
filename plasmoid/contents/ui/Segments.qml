@@ -116,6 +116,7 @@ FocusScope {
 
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: modelData.name || modelData.text
+                Accessible.onToggleAction: click()
 
                 PC3.ToolTip.text: modelData.name || ""
                 PC3.ToolTip.visible: hovered && !!modelData.name

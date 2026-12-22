@@ -202,20 +202,22 @@ Item {
             }
             pollWatchdog.stop();
             backend._polling = false;
+            let out = data["stdout"] || "";
+            let code = data["exit code"];
+            const failed = code !== undefined && code !== 0;
+            if (failed) {
+                // Daemon gone: drop the old values, otherwise the popup keeps
+                // showing "Connected" and stale battery levels.
+                backend._ok = false;
+                backend._d = ({});
+            }
             if (backend._outdated) {
                 backend._outdated = false;
                 backend._poll();
                 return;
             }
-            let out = data["stdout"] || "";
-            let code = data["exit code"];
-            if (code !== undefined && code !== 0) {
-                // Daemon gone: drop the old values, otherwise the popup keeps
-                // showing "Connected" and stale battery levels.
-                backend._ok = false;
-                backend._d = ({});
+            if (failed)
                 return;
-            }
             let newData = backend._parse(out);
             // Only replace _d if values actually changed (avoids re-firing all bindings)
             let changed = Object.keys(newData).length !== Object.keys(backend._d).length;

@@ -198,6 +198,7 @@ private:
     QString m_loggedPlaces;
     QVariantMap m_savedBattery;
     QTimer m_saveBatteryTimer;
+    bool m_sleptSinceBattery = false; // no battery packet since the last suspend
     // Runs while not connected, restarted by every broadcast.
     QTimer m_silenceTimer;
     // Target of the socket in m_socket (peerAddress() is only set once
