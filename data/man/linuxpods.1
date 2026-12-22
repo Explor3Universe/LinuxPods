@@ -14,11 +14,15 @@ is a small command-line client that talks to a running
 over a local socket. It is intended for scripting, debugging and headless use
 where the Plasma 6 widget is not available.
 .PP
-All commands operate on the currently-connected AirPods device.
+All commands except
+.B status
+operate on the currently-connected AirPods device.
 .SH COMMANDS
 .TP
 .BR status " [" \-\-json ]
 Show connection state, battery levels, in-ear state and noise control mode.
+While the AirPods are not connected, show the levels they broadcast nearby, or the
+last known ones, and when they were updated.
 With
 .BR \-\-json ,
 print the same information as a single JSON object.

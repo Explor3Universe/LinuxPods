@@ -43,10 +43,16 @@ class LinuxPodsDBusAdaptor : public QDBusAbstractAdaptor
     Q_PROPERTY(uchar HeadsetBatteryLevel READ headsetBatteryLevel)
     Q_PROPERTY(bool HeadsetBatteryCharging READ headsetBatteryCharging)
     Q_PROPERTY(bool HeadsetBatteryAvailable READ headsetBatteryAvailable)
+    // Unix time (s) at which the AirPods last confirmed the levels, 0 if
+    // never. Levels are also reported while Connected is false: then they
+    // come from BLE advertisements, or are the last known ones.
+    Q_PROPERTY(qlonglong BatteryUpdated READ batteryUpdated)
 
     // ── Ear detection ───────────────────────────────────────────────
     Q_PROPERTY(bool LeftPodInEar READ leftPodInEar)
     Q_PROPERTY(bool RightPodInEar READ rightPodInEar)
+    Q_PROPERTY(bool LeftPodInCase READ leftPodInCase)
+    Q_PROPERTY(bool RightPodInCase READ rightPodInCase)
 
     // ── Noise control ───────────────────────────────────────────────
     Q_PROPERTY(int NoiseControlMode READ noiseControlMode)
@@ -177,9 +183,12 @@ public:
     uchar headsetBatteryLevel() const { return m_service->deviceInfo()->getBattery()->getHeadsetLevel(); }
     bool headsetBatteryCharging() const { return m_service->deviceInfo()->getBattery()->isHeadsetCharging(); }
     bool headsetBatteryAvailable() const { return m_service->deviceInfo()->getBattery()->isHeadsetAvailable(); }
+    qlonglong batteryUpdated() const { return m_service->deviceInfo()->getBattery()->updatedMs() / 1000; }
 
     bool leftPodInEar() const { return m_service->deviceInfo()->isLeftPodInEar(); }
     bool rightPodInEar() const { return m_service->deviceInfo()->isRightPodInEar(); }
+    bool leftPodInCase() const { return m_service->deviceInfo()->isLeftPodInCase(); }
+    bool rightPodInCase() const { return m_service->deviceInfo()->isRightPodInCase(); }
 
     int noiseControlMode() const { return static_cast<int>(m_service->deviceInfo()->noiseControlMode()); }
     int adaptiveNoiseLevel() const { return m_service->deviceInfo()->adaptiveNoiseLevel(); }

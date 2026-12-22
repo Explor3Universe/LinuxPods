@@ -43,8 +43,11 @@ QByteArray statusJson(LinuxPodsService &service)
         {QStringLiteral("right"), batteryJson(bat->getRightPodLevel(), bat->isRightPodCharging(), bat->isRightPodAvailable())},
         {QStringLiteral("case"), batteryJson(bat->getCaseLevel(), bat->isCaseCharging(), bat->isCaseAvailable())},
         {QStringLiteral("headset"), batteryJson(bat->getHeadsetLevel(), bat->isHeadsetCharging(), bat->isHeadsetAvailable())},
+        {QStringLiteral("batteryUpdated"), bat->updatedMs() / 1000},
         {QStringLiteral("leftInEar"), info->isLeftPodInEar()},
         {QStringLiteral("rightInEar"), info->isRightPodInEar()},
+        {QStringLiteral("leftInCase"), info->isLeftPodInCase()},
+        {QStringLiteral("rightInCase"), info->isRightPodInCase()},
         {QStringLiteral("noiseControl"), QString::fromLatin1(mode >= 0 && mode <= 3 ? modes[mode] : "unknown")},
         {QStringLiteral("conversationalAwareness"), info->conversationalAwareness()},
     };

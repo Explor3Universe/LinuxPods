@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QElapsedTimer>
@@ -71,15 +72,46 @@ QString batteryText(const QJsonObject &b)
     return s;
 }
 
+QString ageText(qint64 updated)
+{
+    const qint64 seconds = QDateTime::currentSecsSinceEpoch() - updated;
+    if (seconds < -60)
+        return QStringLiteral("unknown (the clock was changed)");
+    const qint64 minutes = seconds / 60;
+    if (minutes < 2)
+        return QStringLiteral("just now");
+    if (minutes < 60)
+        return QStringLiteral("%1 min ago").arg(minutes);
+    if (minutes < 48 * 60)
+        return QStringLiteral("%1 h ago").arg(minutes / 60);
+    return QStringLiteral("%1 days ago").arg(minutes / (24 * 60));
+}
+
+QString placeText(const QJsonObject &o, const QString &side)
+{
+    if (o.value(side + QStringLiteral("InCase")).toBool())
+        return QStringLiteral("  in case");
+    if (o.value(side + QStringLiteral("InEar")).toBool())
+        return QStringLiteral("  in ear");
+    return QString();
+}
+
 void printStatus(QTextStream &out, const QJsonObject &o)
 {
-    if (!o.value(QStringLiteral("connected")).toBool())
+    const bool connected = o.value(QStringLiteral("connected")).toBool();
+    const qint64 updated = o.value(QStringLiteral("batteryUpdated")).toInteger();
+    const QString name = o.value(QStringLiteral("name")).toString();
+    if (!connected && updated <= 0)
     {
         out << "AirPods: not connected\n";
         return;
     }
-    out << "AirPods: " << o.value(QStringLiteral("name")).toString()
-        << " (" << o.value(QStringLiteral("address")).toString() << ")\n";
+    if (connected)
+        out << "AirPods: " << name
+            << " (" << o.value(QStringLiteral("address")).toString() << ")\n";
+    else
+        out << "AirPods: " << (name.isEmpty() ? QString() : name.trimmed() + QStringLiteral(", "))
+            << "not connected\n";
     const QJsonObject headset = o.value(QStringLiteral("headset")).toObject();
     if (headset.value(QStringLiteral("available")).toBool())
     {
@@ -88,10 +120,15 @@ void printStatus(QTextStream &out, const QJsonObject &o)
     else
     {
         out << "Left:    " << batteryText(o.value(QStringLiteral("left")).toObject())
-            << (o.value(QStringLiteral("leftInEar")).toBool() ? "  in ear" : "") << "\n"
+            << placeText(o, QStringLiteral("left")) << "\n"
             << "Right:   " << batteryText(o.value(QStringLiteral("right")).toObject())
-            << (o.value(QStringLiteral("rightInEar")).toBool() ? "  in ear" : "") << "\n"
+            << placeText(o, QStringLiteral("right")) << "\n"
             << "Case:    " << batteryText(o.value(QStringLiteral("case")).toObject()) << "\n";
+    }
+    if (!connected)
+    {
+        out << "Updated: " << ageText(updated) << "\n";
+        return;
     }
     out << "Noise control: " << o.value(QStringLiteral("noiseControl")).toString() << "\n"
         << "Conversational awareness: "

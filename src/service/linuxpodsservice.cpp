@@ -2,12 +2,18 @@
 
 #include "service/linuxpodsservice.h"
 
+#include <QDateTime>
 #include <QLoggingCategory>
 #include <QProcessEnvironment>
 
 #include <utility>
 
 Q_DECLARE_LOGGING_CATEGORY(linuxpods)
+
+namespace {
+// Without a broadcast for this long, "worn" and "charging" are out of date.
+constexpr int kSilenceMs = 10 * 60 * 1000;
+}
 
 LinuxPodsService::LinuxPodsService(bool debugMode, QObject *parent)
     : QObject(parent)
@@ -45,6 +51,21 @@ LinuxPodsService::LinuxPodsService(bool debugMode, QObject *parent)
     // BLE proximity scanner
     connect(m_bleManager, &BleManager::deviceFound,
             this, &LinuxPodsService::onBleDeviceFound);
+    connect(m_bleManager, &BleManager::deviceSeen,
+            this, &LinuxPodsService::onBleDeviceSeen);
+
+    // Keep the last known levels on disk, but don't write for every packet.
+    m_saveBatteryTimer.setSingleShot(true);
+    m_saveBatteryTimer.setInterval(10000);
+    connect(&m_saveBatteryTimer, &QTimer::timeout, this, &LinuxPodsService::saveLastBattery);
+    connect(m_deviceInfo->getBattery(), &Battery::batteryStatusChanged,
+            this, &LinuxPodsService::onBatteryChanged);
+    connect(m_deviceInfo->getEarDetection(), &EarDetection::statusChanged,
+            this, &LinuxPodsService::logPlaces);
+
+    m_silenceTimer.setSingleShot(true);
+    m_silenceTimer.setInterval(kSilenceMs);
+    connect(&m_silenceTimer, &QTimer::timeout, this, &LinuxPodsService::onAirPodsSilent);
 
     // Battery primary-changed → forward
     connect(m_deviceInfo->getBattery(), &Battery::primaryChanged,
@@ -79,6 +100,7 @@ LinuxPodsService::~LinuxPodsService()
 {
     saveCrossDeviceEnabled();
     saveEarDetectionSettings();
+    saveLastBattery();
     closeSocket();
     closePhoneSocket();
 }
@@ -88,6 +110,7 @@ void LinuxPodsService::initialize()
     // Stored name/model/keys first: BLE scanning needs the IRK, and a live
     // connection started below overwrites these with fresh values.
     m_deviceInfo->loadFromSettings(*m_settings);
+    loadLastBattery();
 
     // AirPods that are already connected in BlueZ (with services resolved)
     // are reported via onBluezDeviceConnected().
@@ -252,6 +275,7 @@ void LinuxPodsService::renameDevice(const QString &newName)
     {
         LOG_INFO("Sent rename command for: " << newName);
         m_deviceInfo->setDeviceName(newName);
+        m_deviceInfo->saveToSettings(*m_settings);
     }
     else
     {
@@ -357,17 +381,55 @@ void LinuxPodsService::onBluezDeviceDisconnected(const QString &address, const Q
 
 void LinuxPodsService::onBleDeviceFound(const BleInfo &device)
 {
-    if (BLEUtils::isValidIrkRpa(m_deviceInfo->magicAccIRK(), device.address))
-    {
-        m_deviceInfo->setModel(device.modelName);
-        auto decrypted = BLEUtils::decryptLastBytes(
-            device.encryptedPayload, m_deviceInfo->magicAccEncKey());
-        m_deviceInfo->getBattery()->parseEncryptedPacket(
+    // A connection knows better.
+    if (isConnected())
+        return;
+    // The stored keys can be older than the AirPods used last, if those never
+    // sent theirs: don't show one pair's levels as the other's.
+    if (m_batteryAddress.isEmpty())
+        m_batteryAddress = m_keysAddress;
+    if (!m_keysAddress.isEmpty() && m_keysAddress != m_batteryAddress)
+        return;
+    if (!BLEUtils::isValidIrkRpa(m_deviceInfo->magicAccIRK(), device.address))
+        return;
+
+    m_deviceInfo->setModel(device.modelName);
+    auto decrypted = BLEUtils::decryptLastBytes(
+        device.encryptedPayload, m_deviceInfo->magicAccEncKey());
+    if (!m_deviceInfo->getBattery()->parseEncryptedPacket(
             decrypted, device.primaryLeft, device.isThisPodInTheCase,
-            isModelHeadset(m_deviceInfo->model()));
-        m_deviceInfo->getEarDetection()->overrideEarDetectionStatus(
-            device.isPrimaryInEar, device.isSecondaryInEar);
+            isModelHeadset(m_deviceInfo->model())))
+        return;
+    m_bleAddress = device.address;
+    m_silenceTimer.start();
+
+    using Ear = EarDetection::EarDetectionStatus;
+    const auto status = [](bool inCase, bool inEar) {
+        return inCase ? Ear::InCase : inEar ? Ear::InEar : Ear::NotInEar;
+    };
+    // "This pod" is the one that sends the advertisement, the primary.
+    const bool secondaryInCase = device.areBothPodsInCase
+        || (device.isOnePodInCase && !device.isThisPodInTheCase);
+    m_deviceInfo->getEarDetection()->overrideEarDetectionStatus(
+        status(device.isThisPodInTheCase, device.isPrimaryInEar),
+        status(secondaryInCase, device.isSecondaryInEar));
+}
+
+void LinuxPodsService::onBleDeviceSeen(const QString &address)
+{
+    // Same advertisement as before: nothing changed, but the AirPods are
+    // still around, so the levels are current.
+    if (!isConnected() && !address.isEmpty() && address == m_bleAddress)
+    {
+        m_deviceInfo->getBattery()->confirm();
+        m_silenceTimer.start();
     }
+}
+
+void LinuxPodsService::onAirPodsSilent()
+{
+    if (!isConnected())
+        m_deviceInfo->forgetPassingState();
 }
 
 void LinuxPodsService::onSystemGoingToSleep()
@@ -384,6 +446,10 @@ void LinuxPodsService::onSystemWakingUp()
     if (!isConnected())
     {
         LOG_INFO("System waking up, starting BLE scan");
+        // The timer does not count the time spent asleep.
+        if (QDateTime::currentMSecsSinceEpoch()
+                - m_deviceInfo->getBattery()->updatedMs() > kSilenceMs)
+            onAirPodsSilent();
         startBleScanIfUseful();
     }
 
@@ -605,6 +671,14 @@ bool LinuxPodsService::connectToDevice(const QBluetoothDeviceInfo &device)
         }, Qt::QueuedConnection);
     });
 
+    // Levels of another pair (or of nobody we know) don't belong here.
+    if (m_batteryAddress != device.address().toString())
+    {
+        m_batteryAddress = device.address().toString();
+        m_deviceInfo->getBattery()->reset();
+        m_deviceInfo->getEarDetection()->reset();
+    }
+
     // Set before connectToService(): it can report a failure synchronously.
     m_deviceInfo->setBluetoothAddress(device.address().toString());
     m_lastDeviceAddress = device.address().toString();
@@ -717,10 +791,19 @@ void LinuxPodsService::parseData(const QByteArray &data)
     else if (data.startsWith(AirPodsPackets::MagicPairing::MAGIC_CLOUD_KEYS_HEADER))
     {
         auto keys = AirPodsPackets::MagicPairing::parseMagicCloudKeysPacket(data);
+        if (keys.magicAccIRK.isEmpty() || keys.magicAccEncKey.isEmpty())
+        {
+            // Keep the stored keys: without them the AirPods can't be
+            // recognised while they are not connected.
+            LOG_WARN("Ignoring malformed Magic Cloud Keys packet");
+            return;
+        }
         LOG_INFO("Received Magic Cloud Keys");
         m_deviceInfo->setMagicAccIRK(keys.magicAccIRK);
         m_deviceInfo->setMagicAccEncKey(keys.magicAccEncKey);
         m_deviceInfo->saveToSettings(*m_settings);
+        m_keysAddress = m_deviceInfo->bluetoothAddress();
+        m_settings->setValue(QStringLiteral("DeviceInfo/keysAddress"), m_keysAddress);
     }
     else if (data.startsWith(AirPodsPackets::ConversationalAwareness::HEADER))
     {
@@ -845,8 +928,13 @@ void LinuxPodsService::handleDeviceDisconnected(const QBluetoothAddress &address
         m_phoneSocket->write(AirPodsPackets::Connection::AIRPODS_DISCONNECTED);
     }
 
-    m_deviceInfo->reset();
+    // Levels are sent when they change: the last ones held until now.
+    if (!m_deviceInfo->batteryStatus().isEmpty())
+        m_deviceInfo->getBattery()->confirm();
+    m_deviceInfo->resetConnection();
+    m_silenceTimer.start();
     m_mediaController->handleDeviceDisconnected();
+    saveLastBattery();
     startBleScanIfUseful();
     emit connectionChanged();
     emit deviceDisconnected();
@@ -992,6 +1080,65 @@ void LinuxPodsService::sendDisconnectRequestToAndroid()
     {
         m_phoneSocket->write(AirPodsPackets::Phone::DISCONNECT_REQUEST);
     }
+}
+
+// ─── Last known battery ─────────────────────────────────────────────
+
+void LinuxPodsService::logPlaces()
+{
+    const auto place = [](bool inCase, bool inEar) {
+        return inCase ? "in case" : inEar ? "in ear" : "-";
+    };
+    const QString places = QStringLiteral("left %1, right %2, %3")
+        .arg(QLatin1String(place(m_deviceInfo->isLeftPodInCase(), m_deviceInfo->isLeftPodInEar())),
+             QLatin1String(place(m_deviceInfo->isRightPodInCase(), m_deviceInfo->isRightPodInEar())),
+             QLatin1String(isConnected() ? "connected" : "not connected"));
+    if (places == m_loggedPlaces)
+        return;
+    m_loggedPlaces = places;
+    LOG_INFO("Buds: " << places);
+}
+
+void LinuxPodsService::onBatteryChanged()
+{
+    if (m_saveBatteryTimer.isActive())
+        return;
+    const QVariantMap now = m_deviceInfo->getBattery()->save();
+    QVariantMap levels = now, savedLevels = m_savedBattery;
+    const qint64 age = levels.take(QStringLiteral("updated")).toLongLong()
+                       - savedLevels.take(QStringLiteral("updated")).toLongLong();
+    // New levels are worth a write; a newer timestamp only now and then.
+    if (levels != savedLevels || age > 10 * 60 * 1000)
+        m_saveBatteryTimer.start();
+}
+
+void LinuxPodsService::saveLastBattery()
+{
+    m_saveBatteryTimer.stop();
+    const QVariantMap now = m_deviceInfo->getBattery()->save();
+    if (now.isEmpty() || now == m_savedBattery)
+        return;
+    m_savedBattery = now;
+    m_settings->beginGroup(QStringLiteral("LastBattery"));
+    m_settings->remove(QString());
+    for (auto it = now.constBegin(); it != now.constEnd(); ++it)
+        m_settings->setValue(it.key(), it.value());
+    m_settings->setValue(QStringLiteral("address"), m_batteryAddress);
+    m_settings->endGroup();
+}
+
+void LinuxPodsService::loadLastBattery()
+{
+    QVariantMap saved;
+    m_settings->beginGroup(QStringLiteral("LastBattery"));
+    const QStringList keys = m_settings->childKeys();
+    for (const QString &key : keys)
+        saved.insert(key, m_settings->value(key));
+    m_settings->endGroup();
+    m_batteryAddress = saved.take(QStringLiteral("address")).toString();
+    m_keysAddress = m_settings->value(QStringLiteral("DeviceInfo/keysAddress")).toString();
+    m_deviceInfo->getBattery()->restore(saved);
+    m_savedBattery = m_deviceInfo->getBattery()->save();
 }
 
 // ─── Settings persistence ───────────────────────────────────────────

@@ -51,15 +51,34 @@ public:
 
         return true;
     }
-    void overrideEarDetectionStatus(bool primaryInEar, bool secondaryInEar)
+    void overrideEarDetectionStatus(EarDetectionStatus primary, EarDetectionStatus secondary)
     {
-        primaryStatus = primaryInEar ? EarDetectionStatus::InEar : EarDetectionStatus::NotInEar;
-        secondaryStatus = secondaryInEar ? EarDetectionStatus::InEar : EarDetectionStatus::NotInEar;
+        primaryStatus = primary;
+        secondaryStatus = secondary;
+        emit statusChanged();
+    }
+
+    // Nobody tells any more whether a bud is worn, but one that was put into
+    // the case is still there: that is why the connection ended. Closing the
+    // lid can be quicker than the last ear detection packet; then only the
+    // case showing up in the battery status gives it away.
+    void connectionLost(bool caseReported)
+    {
+        const bool putAway = caseReported && !oneOrMorePodsInEar() && !oneOrMorePodsInCase();
+        for (EarDetectionStatus *status : {&primaryStatus, &secondaryStatus})
+        {
+            if (putAway && *status == EarDetectionStatus::NotInEar)
+                *status = EarDetectionStatus::InCase;
+            else if (*status != EarDetectionStatus::InCase)
+                *status = EarDetectionStatus::Disconnected;
+        }
         emit statusChanged();
     }
 
     bool isPrimaryInEar() const { return primaryStatus == EarDetectionStatus::InEar; }
     bool isSecondaryInEar() const { return secondaryStatus == EarDetectionStatus::InEar; }
+    bool isPrimaryInCase() const { return primaryStatus == EarDetectionStatus::InCase; }
+    bool isSecondaryInCase() const { return secondaryStatus == EarDetectionStatus::InCase; }
     bool oneOrMorePodsInCase() const { return primaryStatus == EarDetectionStatus::InCase || secondaryStatus == EarDetectionStatus::InCase; }
     bool oneOrMorePodsInEar() const { return isPrimaryInEar() || isSecondaryInEar(); }
 

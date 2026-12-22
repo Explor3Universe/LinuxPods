@@ -110,6 +110,10 @@ private slots:
     void onBluezDeviceConnected(const QString &address, const QString &name);
     void onBluezDeviceDisconnected(const QString &address, const QString &name);
     void onBleDeviceFound(const BleInfo &device);
+    void onBleDeviceSeen(const QString &address);
+    void onAirPodsSilent();
+    void onBatteryChanged();
+    void logPlaces();
     void onSystemGoingToSleep();
     void onSystemWakingUp();
     void onMediaStateChanged(MediaController::MediaState state);
@@ -138,6 +142,10 @@ private:
 
     // ── Internal disconnect handling ────────────────────────────────
     void handleDeviceDisconnected(const QBluetoothAddress &address);
+
+    // ── Last known battery ──────────────────────────────────────────
+    void loadLastBattery();
+    void saveLastBattery();
 
     // ── Settings persistence ────────────────────────────────────────
     bool loadCrossDeviceEnabled();
@@ -181,6 +189,17 @@ private:
     quint64 m_connectGeneration = 0;
     // Survives DeviceInfo::reset() so cross-device can reconnect later.
     QString m_lastDeviceAddress;
+    // Whose levels Battery holds; those of other AirPods must not show up.
+    QString m_batteryAddress;
+    // Whose keys are stored: broadcasts can only be recognised for these.
+    QString m_keysAddress;
+    // Current (random, rotating) BLE address of our AirPods.
+    QString m_bleAddress;
+    QString m_loggedPlaces;
+    QVariantMap m_savedBattery;
+    QTimer m_saveBatteryTimer;
+    // Runs while not connected, restarted by every broadcast.
+    QTimer m_silenceTimer;
     // Target of the socket in m_socket (peerAddress() is only set once
     // connected).
     QBluetoothAddress m_connectingAddress;

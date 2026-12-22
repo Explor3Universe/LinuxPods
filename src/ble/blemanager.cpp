@@ -128,6 +128,7 @@ void BleManager::startScan()
         return;
     LOG_DEBUG("Starting BLE scan...");
     restartTimer->stop();
+    m_remembered.clear(); // BlueZ lists them again
     discoveryAgent->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
 }
 
@@ -163,6 +164,16 @@ bool BleManager::isScanning() const
 
 void BleManager::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
 {
+    // A scan starts with the devices BlueZ remembers from an earlier one. Those
+    // have no signal strength, and their data may be long out of date: buds
+    // that are in the case by now would show up as worn.
+    if (info.rssi() == 0)
+    {
+        m_remembered.insert(info.address().toString());
+        return;
+    }
+    m_remembered.remove(info.address().toString());
+
     // Check for Apple's manufacturer ID (0x004C)
     if (info.manufacturerData().contains(0x004C))
     {
@@ -268,6 +279,14 @@ void BleManager::onDeviceUpdated(const QBluetoothDeviceInfo &info,
 {
     if (updatedFields & QBluetoothDeviceInfo::Field::ManufacturerData)
         onDeviceDiscovered(info);
+    else if (updatedFields & QBluetoothDeviceInfo::Field::RSSI)
+    {
+        // A remembered device turns out to be around, with unchanged data.
+        if (m_remembered.contains(info.address().toString()))
+            onDeviceDiscovered(info);
+        else
+            emit deviceSeen(info.address().toString());
+    }
 }
 
 void BleManager::onScanFinished()

@@ -172,23 +172,54 @@ public:
         if (getBattery()->getPrimaryPod() == Battery::Component::Right) return getEarDetection()->isPrimaryInEar();
         else return getEarDetection()->isSecondaryInEar();
     }
+    // A bud that charges is in the case, even if the ear detection has not
+    // said so yet. When it is taken out, the ear detection is the first to know.
+    bool isLeftPodInCase() const
+    {
+        const bool primary = getBattery()->getPrimaryPod() == Battery::Component::Left;
+        if (isLeftPodInEar())
+            return false;
+        return getBattery()->isLeftPodCharging()
+               || (primary ? getEarDetection()->isPrimaryInCase() : getEarDetection()->isSecondaryInCase());
+    }
+    bool isRightPodInCase() const
+    {
+        const bool primary = getBattery()->getPrimaryPod() == Battery::Component::Right;
+        if (isRightPodInEar())
+            return false;
+        return getBattery()->isRightPodCharging()
+               || (primary ? getEarDetection()->isPrimaryInCase() : getEarDetection()->isSecondaryInCase());
+    }
 
     bool adaptiveModeActive() const { return noiseControlMode() == NoiseControlMode::Adaptive; }
 
     EarDetection *getEarDetection() const { return m_earDetection; }
 
-    void reset()
+    // The connection is gone: forget everything that needs one. Name, model
+    // and battery stay, they are still true and BLE keeps the battery fresh.
+    void resetConnection()
     {
-        setDeviceName("");
-        setModel(AirPodsModel::Unknown);
-        m_battery->reset();
         setBatteryStatus("");
         setNoiseControlMode(NoiseControlMode::Off);
         setBluetoothAddress("");
-        getEarDetection()->reset();
+        getEarDetection()->connectionLost(getBattery()->isCaseAvailable());
         setHearingAidEnabled(false);
         setConversationalAwareness(false);
         setOneBudANCMode(false);
+    }
+
+    // Not connected and nothing heard for a while: whether a bud is worn or
+    // charging is anybody's guess by now. Those put in the case stay there.
+    void forgetPassingState()
+    {
+        using Ear = EarDetection::EarDetectionStatus;
+        const auto status = [](bool inCase) { return inCase ? Ear::InCase : Ear::Disconnected; };
+        const Ear left = status(isLeftPodInCase());
+        const Ear right = status(isRightPodInCase());
+        const bool leftPrimary = getBattery()->getPrimaryPod() == Battery::Component::Left;
+        getEarDetection()->overrideEarDetectionStatus(leftPrimary ? left : right,
+                                                      leftPrimary ? right : left);
+        getBattery()->assumeNotCharging();
     }
 
     void saveToSettings(QSettings &settings)

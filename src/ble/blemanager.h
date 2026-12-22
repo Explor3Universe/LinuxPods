@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QBluetoothDeviceDiscoveryAgent>
 #include <QMap>
+#include <QSet>
 #include <QString>
 #include <QDateTime>
 #include "enums.h"
@@ -87,8 +88,12 @@ private slots:
 
 signals:
     void deviceFound(const BleInfo &device);
+    // Received again without new advertisement data (BlueZ then reports only
+    // the signal strength).
+    void deviceSeen(const QString &address);
 
 private:
+    QSet<QString> m_remembered; // known to BlueZ, not heard in this scan
     QBluetoothDeviceDiscoveryAgent *discoveryAgent;
     // Restarts the scan after errors (adapter not ready after resume/boot,
     // discovery aborted by another process, ...) with an increasing delay.

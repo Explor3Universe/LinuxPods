@@ -26,10 +26,18 @@
     <property name="HeadsetBatteryLevel" type="y" access="read"/>
     <property name="HeadsetBatteryCharging" type="b" access="read"/>
     <property name="HeadsetBatteryAvailable" type="b" access="read"/>
+    <!-- Unix time (s) at which the AirPods last confirmed the levels, 0 if never.
+         While Connected is false the levels come from BLE advertisements or are
+         the last known ones, however old: check this before relying on them.
+         Without an advertisement for 10 minutes the AirPods no longer count as
+         worn or charging. -->
+    <property name="BatteryUpdated" type="x" access="read"/>
 
     <!-- Ear detection -->
     <property name="LeftPodInEar" type="b" access="read"/>
     <property name="RightPodInEar" type="b" access="read"/>
+    <property name="LeftPodInCase" type="b" access="read"/>
+    <property name="RightPodInCase" type="b" access="read"/>
 
     <!-- Noise control: 0=Off, 1=ANC, 2=Transparency, 3=Adaptive -->
     <property name="NoiseControlMode" type="i" access="read"/>

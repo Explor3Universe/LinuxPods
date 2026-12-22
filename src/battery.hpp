@@ -3,10 +3,13 @@
 #pragma once
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QMap>
 #include <QString>
 #include <QObject>
-#include <climits>
+#include <QSet>
+#include <QVariantMap>
+#include <utility>
 
 #include "airpods_packets.h"
 #include "logger.h"
@@ -41,6 +44,9 @@ public:
         states[Component::Left] = {};
         states[Component::Right] = {};
         states[Component::Case] = {};
+        lastReportedMs.clear();
+        missing.clear();
+        m_updatedMs = 0;
         primaryPod = Component::Left;
         secondaryPod = Component::Right;
         emit batteryStatusChanged();
@@ -117,6 +123,7 @@ public:
             if (status != BatteryStatus::Disconnected)
             {
                 newStates[comp] = {level, status};
+                lastReportedMs[comp] = QDateTime::currentMSecsSinceEpoch();
             }
             else
             {
@@ -134,6 +141,8 @@ public:
 
         // Update states
         states = newStates;
+        missing.clear();
+        touch(QDateTime::currentMSecsSinceEpoch());
 
         // Set primary and secondary pods based on order
         if (!podsInPacket.isEmpty())
@@ -173,7 +182,12 @@ public:
         return true;
     }
 
-    bool parseEncryptedPacket(const QByteArray &packet, bool isLeftPodPrimary, bool podInCase, bool isHeadset)
+    // Battery part of a decrypted BLE advertisement (AirPods not connected).
+    // A component the AirPods don't report right now keeps its last level but
+    // stops being available after a grace period; until then the two buds may
+    // simply be taking turns, each reporting only what it can see.
+    bool parseEncryptedPacket(const QByteArray &packet, bool isLeftPodPrimary, bool podInCase,
+                              bool isHeadset, qint64 nowMs = QDateTime::currentMSecsSinceEpoch())
     {
         // Validate packet size (expect 16 bytes based on provided payloads)
         if (packet.size() != 16)
@@ -181,57 +195,37 @@ public:
             return false;
         }
 
-        // Determine byte indices based on isFlipped
-        int leftByteIndex = isLeftPodPrimary ? 1 : 2;
-        int rightByteIndex = isLeftPodPrimary ? 2 : 1;
+        const auto left = formatBattery(packet.at(isLeftPodPrimary ? 1 : 2));
+        const auto right = formatBattery(packet.at(isLeftPodPrimary ? 2 : 1));
+        const auto caseBattery = formatBattery(packet.at(3));
+        for (const auto &reported : {left, right, caseBattery})
+        {
+            // Not a percentage: the payload was decrypted with a wrong key.
+            if (reported.second > 100 && reported.second != kNotReported)
+                return false;
+        }
 
-        // Extract raw battery bytes
-        unsigned char rawLeftBatteryByte = static_cast<unsigned char>(packet.at(leftByteIndex));
-        unsigned char rawRightBatteryByte = static_cast<unsigned char>(packet.at(rightByteIndex));
-        unsigned char rawCaseBatteryByte = static_cast<unsigned char>(packet.at(3));
-
-        // Extract battery data (charging status and raw level 0-127)
-        auto [isLeftCharging, rawLeftBattery] = formatBattery(rawLeftBatteryByte);
-        auto [isRightCharging, rawRightBattery] = formatBattery(rawRightBatteryByte);
-        auto [isCaseCharging, rawCaseBattery] = formatBattery(rawCaseBatteryByte);
         bool primaryChangedNow = false;
         if (isHeadset) {
-            int batteries[] = {rawLeftBattery, rawRightBattery, rawCaseBattery};
-            bool statuses[] = {isLeftCharging, isRightCharging, isCaseCharging};
-            // Find the first battery that isn't CHAR_MAX
-            auto it = std::find_if(std::begin(batteries), std::end(batteries), [](int i) { return i != CHAR_MAX; });
-            if (it != std::end(batteries)) {
-                std::size_t idx = it - std::begin(batteries);
-                int battery = *it;
+            for (const auto &reported : {left, right, caseBattery})
+            {
+                if (reported.second == kNotReported)
+                    continue;
                 if (primaryPod != Component::Headset)
                 {
                     primaryPod = Component::Headset;
                     primaryChangedNow = true;
                 }
-                states[Component::Headset] =  {static_cast<quint8>(battery), statuses[idx] ? BatteryStatus::Charging : BatteryStatus::Discharging};
+                applyReport(Component::Headset, reported, nowMs);
+                break;
             }
         } else {
-            if (rawLeftBattery == CHAR_MAX) {
-                rawLeftBattery = states.value(Component::Left).level; // Use last valid level
-                isLeftCharging = states.value(Component::Left).status == BatteryStatus::Charging;
-            }
+            applyReport(Component::Left, left, nowMs);
+            applyReport(Component::Right, right, nowMs);
+            // Only a bud that sits in the case knows the case level.
+            applyReport(Component::Case,
+                        podInCase ? caseBattery : std::make_pair(false, kNotReported), nowMs);
 
-            if (rawRightBattery == CHAR_MAX) {
-                rawRightBattery = states.value(Component::Right).level; // Use last valid level
-                isRightCharging = states.value(Component::Right).status == BatteryStatus::Charging;
-            }
-
-            if (rawCaseBattery == CHAR_MAX) {
-                rawCaseBattery = states.value(Component::Case).level; // Use last valid level
-                isCaseCharging = states.value(Component::Case).status == BatteryStatus::Charging;
-            }
-
-            // Update states
-            states[Component::Left] = {static_cast<quint8>(rawLeftBattery), isLeftCharging ? BatteryStatus::Charging : BatteryStatus::Discharging};
-            states[Component::Right] = {static_cast<quint8>(rawRightBattery), isRightCharging ? BatteryStatus::Charging : BatteryStatus::Discharging};
-            if (podInCase) {
-                states[Component::Case] = {static_cast<quint8>(rawCaseBattery), isCaseCharging ? BatteryStatus::Charging : BatteryStatus::Discharging};
-            }
             const Component newPrimary = isLeftPodPrimary ? Component::Left : Component::Right;
             secondaryPod = isLeftPodPrimary ? Component::Right : Component::Left;
             if (newPrimary != primaryPod)
@@ -240,11 +234,84 @@ public:
                 primaryChangedNow = true;
             }
         }
+        touch(nowMs);
         emit batteryStatusChanged();
         if (primaryChangedNow)
             emit primaryChanged();
 
         return true;
+    }
+
+    // When the levels were last confirmed by the AirPods, in ms since the
+    // epoch; 0 if never. Moves in steps of kTouchStepMs to keep D-Bus quiet.
+    qint64 updatedMs() const { return m_updatedMs; }
+
+    // The AirPods are still in range and have nothing new to report.
+    void confirm(qint64 nowMs = QDateTime::currentMSecsSinceEpoch())
+    {
+        if (m_updatedMs == 0)
+            return;
+        const qint64 before = m_updatedMs;
+        touch(nowMs);
+        bool changed = m_updatedMs != before;
+        for (const Component component : {Component::Left, Component::Right, Component::Case, Component::Headset})
+        {
+            if (!missing.contains(component))
+                lastReportedMs[component] = nowMs;
+            else
+                changed |= expire(component, nowMs);
+        }
+        if (changed)
+            emit batteryStatusChanged();
+    }
+
+    void assumeNotCharging()
+    {
+        bool changed = false;
+        for (BatteryState &state : states)
+        {
+            if (state.status != BatteryStatus::Charging)
+                continue;
+            state.status = BatteryStatus::Discharging;
+            changed = true;
+        }
+        if (changed)
+            emit batteryStatusChanged();
+    }
+
+    // Last known levels, kept across daemon restarts. Charging is left out:
+    // there is no telling whether it still is by the time this is read.
+    QVariantMap save() const
+    {
+        QVariantMap out;
+        for (const auto &[component, key] : kSavedComponents)
+        {
+            const BatteryState state = states.value(component);
+            if (state.status != BatteryStatus::Disconnected)
+                out.insert(QLatin1String(key), int(state.level));
+        }
+        if (!out.isEmpty())
+            out.insert(QStringLiteral("updated"), m_updatedMs);
+        return out;
+    }
+
+    void restore(const QVariantMap &saved)
+    {
+        const qint64 updated = saved.value(QStringLiteral("updated")).toLongLong();
+        if (updated <= 0)
+            return;
+        for (const auto &[component, key] : kSavedComponents)
+        {
+            bool ok = false;
+            const int level = saved.value(QLatin1String(key)).toInt(&ok);
+            if (ok && level >= 0 && level <= 100)
+                states[component] = {static_cast<quint8>(level), BatteryStatus::Discharging};
+        }
+        if (states.value(Component::Headset).status != BatteryStatus::Disconnected)
+            primaryPod = Component::Headset;
+        m_updatedMs = updated;
+        emit batteryStatusChanged();
+        emit primaryChanged();
     }
 
     // Get the raw state for a component
@@ -307,14 +374,60 @@ private:
         return states.value(component).status == status;
     }
 
-    std::pair<bool, int> formatBattery(unsigned char byteVal)
+    static constexpr int kNotReported = 0x7F;
+    static constexpr qint64 kReportGraceMs = 60000;
+    static constexpr qint64 kTouchStepMs = 30000;
+    static constexpr std::pair<Component, const char *> kSavedComponents[] = {
+        {Component::Left, "left"},
+        {Component::Right, "right"},
+        {Component::Case, "case"},
+        {Component::Headset, "headset"},
+    };
+
+    // One component of a BLE advertisement: (charging, level).
+    void applyReport(Component component, const std::pair<bool, int> &reported, qint64 nowMs)
     {
+        if (reported.second != kNotReported)
+        {
+            states[component] = {static_cast<quint8>(reported.second),
+                                 reported.first ? BatteryStatus::Charging : BatteryStatus::Discharging};
+            lastReportedMs[component] = nowMs;
+            missing.remove(component);
+        }
+        else
+        {
+            missing.insert(component);
+            expire(component, nowMs);
+        }
+    }
+
+    bool expire(Component component, qint64 nowMs)
+    {
+        if (states.value(component).status == BatteryStatus::Disconnected
+            || qAbs(nowMs - lastReportedMs.value(component, 0)) <= kReportGraceMs)
+            return false;
+        states[component].status = BatteryStatus::Disconnected;
+        return true;
+    }
+
+    void touch(qint64 nowMs)
+    {
+        if (qAbs(nowMs - m_updatedMs) >= kTouchStepMs)
+            m_updatedMs = nowMs;
+    }
+
+    static std::pair<bool, int> formatBattery(char raw)
+    {
+        const auto byteVal = static_cast<unsigned char>(raw);
         bool charging = (byteVal & 0x80) != 0;
         int level = byteVal & 0x7F;
         return std::make_pair(charging, level);
     }
 
     QMap<Component, BatteryState> states;
+    QMap<Component, qint64> lastReportedMs;
+    QSet<Component> missing; // not in the latest BLE advertisement
+    qint64 m_updatedMs = 0;
     Component primaryPod = Component::Left;
     Component secondaryPod = Component::Right;
 };
