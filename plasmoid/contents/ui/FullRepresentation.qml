@@ -3,275 +3,265 @@
 import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.components as PC3
-import org.kde.plasma.extras as PlasmaExtras
 import org.kde.kirigami as Kirigami
 
-ColumnLayout {
+Item {
     id: fullRep
 
-    // Access the global backend from PlasmoidItem (main.qml)
-    readonly property var b: root.backend
+    required property var backend
+    readonly property var b: backend
 
-    Layout.minimumWidth: Kirigami.Units.gridUnit * 20
-    Layout.minimumHeight: Kirigami.Units.gridUnit * 24
-    Layout.preferredWidth: Kirigami.Units.gridUnit * 22
-    Layout.preferredHeight: Kirigami.Units.gridUnit * 30
-    Layout.maximumHeight: Kirigami.Units.gridUnit * 40
+    readonly property bool connected: b.available && b.connected
+    // Everything is measured in this unit, so the popup grows with the font.
+    readonly property int gu: Math.max(Kirigami.Units.gridUnit, Math.round(fontMetrics.height))
+    FontMetrics { id: fontMetrics; font: Kirigami.Theme.defaultFont }
 
-    spacing: 0
+    // One ink for everything: near white on dark themes, near black on light
+    // ones. Colour is kept for a battery that is running low.
+    required property color ink
+    readonly property color paper: Kirigami.Theme.backgroundColor
 
-    // ── Header ──────────────────────────────────────────────────────
-    PlasmaExtras.PlasmoidHeading {
-        Layout.fillWidth: true
+    Layout.minimumWidth: gu * 18
+    Layout.minimumHeight: gu * 20
+    Layout.preferredWidth: gu * 22
+    Layout.preferredHeight: gu * 24
+    Layout.maximumWidth: gu * 32
+    Layout.maximumHeight: gu * 34
 
-        RowLayout {
-            anchors.fill: parent
-            spacing: Kirigami.Units.smallSpacing
+    required property var levelColor // function(level) -> color
 
-            Kirigami.Icon {
-                Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
-                Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
-                source: "audio-headphones"
-            }
-
-            PC3.Label {
-                Layout.fillWidth: true
-                text: fullRep.b ? (fullRep.b.deviceName || i18n("LinuxPods")) : i18n("LinuxPods")
-                elide: Text.ElideRight
-                font.weight: Font.DemiBold
-            }
-
-            Rectangle {
-                visible: fullRep.b !== null
-                Layout.preferredWidth: stLbl.implicitWidth + Kirigami.Units.largeSpacing
-                Layout.preferredHeight: stLbl.implicitHeight + 4
-                radius: height / 2
-                color: fullRep.b && fullRep.b.connected
-                    ? Qt.rgba(Kirigami.Theme.positiveTextColor.r,
-                              Kirigami.Theme.positiveTextColor.g,
-                              Kirigami.Theme.positiveTextColor.b, 0.15)
-                    : Qt.rgba(Kirigami.Theme.negativeTextColor.r,
-                              Kirigami.Theme.negativeTextColor.g,
-                              Kirigami.Theme.negativeTextColor.b, 0.15)
-
-                PC3.Label {
-                    id: stLbl
-                    anchors.centerIn: parent
-                    text: fullRep.b && fullRep.b.connected ? i18n("Connected") : i18n("Disconnected")
-                    color: fullRep.b && fullRep.b.connected
-                        ? Kirigami.Theme.positiveTextColor
-                        : Kirigami.Theme.negativeTextColor
-                    font.pixelSize: Kirigami.Theme.smallFont.pixelSize
-                }
-            }
+    readonly property string statusText: {
+        if (!b.available)
+            return i18n("The LinuxPods service is not running");
+        const inCase = !stage.headset && b.leftInCase && b.rightInCase;
+        if (b.background && b.age >= 2) {
+            const age = b.age < 60 ? i18n("updated %1 min ago", b.age)
+                      : b.age < 48 * 60 ? i18n("updated %1 h ago", Math.floor(b.age / 60))
+                      : i18n("updated %1 days ago", Math.floor(b.age / 1440));
+            return inCase ? i18n("In the case, %1", age) : i18n("Not connected, %1", age);
         }
+        if (b.background && inCase)
+            return i18n("In the case, not connected");
+        if (!b.connected)
+            return i18n("Not connected");
+        if (stage.headset)
+            return i18n("Connected");
+        if (inCase)
+            return i18n("In the case");
+        if (b.leftInEar && b.rightInEar)
+            return i18n("Both in ear");
+        if (b.leftInEar)
+            return i18n("Left in ear");
+        if (b.rightInEar)
+            return i18n("Right in ear");
+        return i18n("Connected");
     }
 
-    // ── Placeholder ─────────────────────────────────────────────────
-    PlasmaExtras.PlaceholderMessage {
-        Layout.fillWidth: true
-        Layout.fillHeight: true
-        visible: !fullRep.b || !fullRep.b.available
-        iconName: "network-disconnect-symbolic"
-        text: i18n("Daemon is not running")
-        explanation: i18n("systemctl --user start linuxpods-daemon")
-    }
-
-    // ── Content ─────────────────────────────────────────────────────
+    // Scrolls only if the popup is made smaller than its content.
     PC3.ScrollView {
-        Layout.fillWidth: true
-        Layout.fillHeight: true
-        visible: fullRep.b && fullRep.b.available
+        id: scroll
+        anchors.fill: parent
         contentWidth: availableWidth
+        contentHeight: Math.max(content.implicitHeight + content.margin * 2, fullRep.height)
         PC3.ScrollBar.horizontal.policy: PC3.ScrollBar.AlwaysOff
 
         ColumnLayout {
             id: content
-            width: parent.width
-            spacing: Kirigami.Units.mediumSpacing
+            readonly property int margin: Math.round(fullRep.gu * 0.6)
+            x: margin
+            y: margin
+            width: scroll.availableWidth - margin * 2
+            height: scroll.contentHeight - margin * 2
+            spacing: 0
 
-            // ── Battery ─────────────────────────────────────────
-            RowLayout {
-                Layout.alignment: Qt.AlignHCenter
-                Layout.topMargin: Kirigami.Units.largeSpacing
-                spacing: Kirigami.Units.gridUnit * 2
-                visible: fullRep.b && fullRep.b.connected
-
-                BatteryItem {
-                    visible: fullRep.b && fullRep.b.leftAvailable
-                    label: i18n("Left")
-                    level: fullRep.b ? fullRep.b.leftLevel : 0
-                    charging: fullRep.b ? fullRep.b.leftCharging : false
-                    inEar: fullRep.b ? fullRep.b.leftInEar : false
-                }
-                BatteryItem {
-                    visible: fullRep.b && fullRep.b.caseAvailable
-                    label: i18n("Case")
-                    level: fullRep.b ? fullRep.b.caseLevel : 0
-                    charging: fullRep.b ? fullRep.b.caseCharging : false
-                    inEar: true
-                }
-                BatteryItem {
-                    visible: fullRep.b && fullRep.b.rightAvailable
-                    label: i18n("Right")
-                    level: fullRep.b ? fullRep.b.rightLevel : 0
-                    charging: fullRep.b ? fullRep.b.rightCharging : false
-                    inEar: fullRep.b ? fullRep.b.rightInEar : false
-                }
-                BatteryItem {
-                    visible: fullRep.b && fullRep.b.headsetAvailable
-                             && !(fullRep.b && fullRep.b.leftAvailable)
-                    label: i18n("Headset")
-                    level: fullRep.b ? fullRep.b.headsetLevel : 0
-                    charging: fullRep.b ? fullRep.b.headsetCharging : false
-                    inEar: true
-                }
+            // ── Name and state ──────────────────────────────────────
+            PC3.Label {
+                Layout.fillWidth: true
+                Layout.topMargin: Kirigami.Units.smallSpacing
+                horizontalAlignment: Text.AlignHCenter
+                text: fullRep.b.deviceName || i18n("AirPods")
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: fullRep.ink
+                font.pixelSize: Math.round(fullRep.gu * 0.95)
+                font.weight: Font.DemiBold
+            }
+            PC3.Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: fullRep.statusText
+                elide: Text.ElideRight
+                font: Kirigami.Theme.smallFont
+                opacity: 0.65
             }
 
-            // ── Noise Control ───────────────────────────────────
-            ColumnLayout {
+            // ── Pods ────────────────────────────────────────────────
+            // Takes all spare height, so the controls below stay put and the
+            // popup never changes size.
+            PodStage {
+                id: stage
+                gu: fullRep.gu
                 Layout.fillWidth: true
-                Layout.leftMargin: Kirigami.Units.largeSpacing
-                Layout.rightMargin: Kirigami.Units.largeSpacing
-                spacing: Kirigami.Units.smallSpacing
-                visible: fullRep.b && fullRep.b.connected
+                Layout.fillHeight: true
+                Layout.minimumHeight: fullRep.gu * 8
+                backend: fullRep.b
+                live: fullRep.connected || fullRep.b.background
+                fresh: fullRep.b.fresh
+                ink: fullRep.ink
+                levelColor: fullRep.levelColor
+            }
 
-                Kirigami.Heading { text: i18n("Noise Control"); level: 5; opacity: 0.6 }
+            PC3.Label {
+                Layout.fillWidth: true
+                Layout.bottomMargin: Kirigami.Units.largeSpacing
+                visible: !fullRep.connected && !fullRep.b.background
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: fullRep.b.available
+                    ? i18n("Connect them once in the Bluetooth settings. After that the battery is shown even while they play from a phone.")
+                    : i18n("Start it with: systemctl --user start linuxpods-daemon")
+                opacity: 0.8
+            }
 
-                PC3.TabBar {
-                    id: noiseBar
-                    Layout.fillWidth: true
+            // ── Noise control ───────────────────────────────────────
+            Segments {
+                gu: fullRep.gu
+                label: i18n("Noise control")
+                Layout.fillWidth: true
+                visible: fullRep.connected
+                pillColor: fullRep.ink
+                pillInk: fullRep.paper
+                current: fullRep.b.noiseMode
+                options: [
+                    { glyph: "off", text: i18n("Off"), name: i18n("Noise control off") },
+                    { glyph: "anc", text: i18n("ANC"), name: i18n("Active noise cancellation") },
+                    { glyph: "transparency", text: i18n("Transparency"), name: "" },
+                    { glyph: "adaptive", text: i18n("Adaptive"), name: "" }
+                ]
+                onChosen: (index) => fullRep.b.setNoise(index)
+            }
 
-                    // Sync from backend without triggering command
-                    property bool updating: false
-                    Component.onCompleted: { updating = true; currentIndex = fullRep.b ? fullRep.b.noiseMode : 0; updating = false; }
-
-                    Connections {
-                        target: fullRep.b
-                        function onNoiseModeChanged() {
-                            noiseBar.updating = true;
-                            noiseBar.currentIndex = fullRep.b.noiseMode;
-                            noiseBar.updating = false;
-                        }
-                    }
-
-                    onCurrentIndexChanged: {
-                        // `updating` alone isn't enough: PC3.TabBar can emit this
-                        // asynchronously, after onNoiseModeChanged cleared the flag.
-                        // Also require a real change, or a backend sync re-sends the
-                        // command in a loop that pins plasmashell at ~100% CPU.
-                        if (!updating && fullRep.b && currentIndex !== fullRep.b.noiseMode) {
-                            fullRep.b.setNoise(currentIndex);
-                            noiseResync.restart();
-                        }
-                    }
-
-                    // Mode not supported / command lost: show the real mode again.
-                    Timer {
-                        id: noiseResync
-                        interval: 4000
-                        onTriggered: {
-                            if (fullRep.b && noiseBar.currentIndex !== fullRep.b.noiseMode) {
-                                noiseBar.updating = true;
-                                noiseBar.currentIndex = fullRep.b.noiseMode;
-                                noiseBar.updating = false;
-                            }
-                        }
-                    }
-
-                    PC3.TabButton { text: i18n("Off") }
-                    PC3.TabButton { text: i18n("ANC") }
-                    PC3.TabButton { text: i18n("Transp") }
-                    PC3.TabButton { text: i18n("Adapt") }
+            // Adaptive strength slides out from under the modes.
+            Item {
+                readonly property bool open: fullRep.connected && fullRep.b.noiseMode === 3
+                Layout.fillWidth: true
+                Layout.preferredHeight: open ? adaptiveRow.implicitHeight + Kirigami.Units.largeSpacing : 0
+                visible: Layout.preferredHeight > 0
+                enabled: open
+                clip: true
+                Behavior on Layout.preferredHeight {
+                    NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic }
                 }
 
                 RowLayout {
-                    Layout.fillWidth: true
-                    visible: fullRep.b && fullRep.b.noiseMode === 3
+                    id: adaptiveRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.leftMargin: Kirigami.Units.smallSpacing
+                    anchors.rightMargin: Kirigami.Units.smallSpacing
+                    spacing: Kirigami.Units.largeSpacing
 
-                    PC3.Slider {
-                        id: adSlider
+                    PC3.Label { text: i18n("Adaptive level") }
+                    LevelSlider {
+                        gu: fullRep.gu
+                        id: adaptive
                         Layout.fillWidth: true
-                        from: 0; to: 100; stepSize: 1
-                        value: fullRep.b ? fullRep.b.adaptiveLevel : 50
-                        Accessible.name: i18n("Adaptive noise level")
-                        onPressedChanged: if (!pressed && fullRep.b)
-                            fullRep.b.setAdaptive(value)
-                        // Keyboard / wheel changes don't press the slider.
-                        onMoved: if (!pressed) adaptiveDebounce.restart()
+                        ink: fullRep.ink
+                        value: fullRep.b.adaptiveLevel
+                        Accessible.name: i18n("Adaptive level")
+                        onPressedChanged: if (!pressed) commit()
+                        // Keyboard and wheel changes do not press the slider.
+                        onMoved: if (!pressed) debounce.restart()
 
+                        // The daemon takes an integer.
+                        function commit() {
+                            debounce.stop();
+                            const level = Math.round(value);
+                            if (level !== fullRep.b.adaptiveLevel)
+                                fullRep.b.setAdaptive(level);
+                        }
                         Timer {
-                            id: adaptiveDebounce
+                            id: debounce
                             interval: 400
-                            onTriggered: if (fullRep.b) fullRep.b.setAdaptive(adSlider.value)
+                            onTriggered: adaptive.commit()
                         }
                     }
                     PC3.Label {
-                        text: Math.round(adSlider.value) + "%"
-                        Layout.preferredWidth: Kirigami.Units.gridUnit * 2
+                        Layout.preferredWidth: fullRep.gu * 2
                         horizontalAlignment: Text.AlignRight
+                        text: Math.round(adaptive.value) + "%"
+                        font.features: { "tnum": 1 }
                     }
                 }
             }
 
-            // ── Features ────────────────────────────────────────
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: Kirigami.Units.largeSpacing
-                Layout.rightMargin: Kirigami.Units.largeSpacing
-                spacing: 0
-                visible: fullRep.b && fullRep.b.connected
-
-                Kirigami.Heading { text: i18n("Features"); level: 5; opacity: 0.6; Layout.bottomMargin: Kirigami.Units.smallSpacing }
-
-                Kirigami.Separator { Layout.fillWidth: true }
-                FeatureRow { text: i18n("One Bud ANC"); checked: fullRep.b ? fullRep.b.oneBudANC : false; onToggled: (checked) => { if (fullRep.b) fullRep.b.set1Bud(checked) } }
+            // ── Settings ────────────────────────────────────────────
+            Item {
+                Layout.preferredHeight: Kirigami.Units.largeSpacing
+                visible: fullRep.connected
             }
 
-            // ── Settings ────────────────────────────────────────
-            ColumnLayout {
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: Kirigami.Units.largeSpacing
-                Layout.rightMargin: Kirigami.Units.largeSpacing
-                spacing: 0
+                Layout.leftMargin: Kirigami.Units.smallSpacing
+                Layout.rightMargin: Kirigami.Units.smallSpacing
+                Layout.preferredHeight: fullRep.gu * 2
+                visible: fullRep.connected && !stage.headset
 
-                Kirigami.Heading { text: i18n("Settings"); level: 5; opacity: 0.6; Layout.bottomMargin: Kirigami.Units.smallSpacing }
-
-                Kirigami.Separator { Layout.fillWidth: true }
-
-                RowLayout {
+                PC3.Label {
+                    id: oneBudLabel
                     Layout.fillWidth: true
-                    Layout.topMargin: Kirigami.Units.smallSpacing
-                    Layout.bottomMargin: Kirigami.Units.smallSpacing
-                    PC3.Label { id: earLabel; Layout.fillWidth: true; text: i18n("Pause when removed") }
-                    PC3.ComboBox {
-                        id: earCombo
-                        model: [i18n("One ear"), i18n("Both"), i18n("Never")]
-                        currentIndex: fullRep.b ? fullRep.b.earBehavior : 0
-                        Accessible.name: earLabel.text
-                        onActivated: (i) => {
-                            if (fullRep.b) fullRep.b.setEarBeh(i);
-                            earResync.restart();
-                        }
-
-                        Timer {
-                            id: earResync
-                            interval: 4000
-                            onTriggered: {
-                                if (fullRep.b && earCombo.currentIndex !== fullRep.b.earBehavior)
-                                    earCombo.currentIndex = Qt.binding(() => fullRep.b ? fullRep.b.earBehavior : 0);
-                            }
-                        }
+                    text: i18n("ANC with one bud")
+                    elide: Text.ElideRight
+                }
+                Toggle {
+                    gu: fullRep.gu
+                    id: oneBud
+                    ink: fullRep.ink
+                    paper: fullRep.paper
+                    checked: fullRep.b.oneBudANC
+                    Accessible.name: oneBudLabel.text
+                    onToggled: {
+                        fullRep.b.set1Bud(checked);
+                        oneBudResync.restart();
+                    }
+                    // If the daemon could not apply it, show the real state.
+                    Timer {
+                        id: oneBudResync
+                        interval: 4000
+                        onTriggered: oneBud.checked = Qt.binding(() => fullRep.b.oneBudANC)
                     }
                 }
-
-                // No "Notifications" switch: the daemon has no notification
-                // support (that lived in the standalone GUI). No "Auto-start"
-                // switch: it wrote an XDG autostart entry that started a second
-                // daemon next to the systemd unit / D-Bus activation.
             }
 
-            Item { Layout.preferredHeight: Kirigami.Units.largeSpacing }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Kirigami.Units.smallSpacing
+                Layout.rightMargin: Kirigami.Units.smallSpacing
+                Layout.preferredHeight: fullRep.gu * 2
+                visible: fullRep.b.available
+                spacing: Kirigami.Units.largeSpacing
+
+                PC3.Label {
+                    id: pauseLabel
+                    Layout.fillWidth: true
+                    text: i18n("Pause when removed")
+                    elide: Text.ElideRight
+                }
+                Segments {
+                    gu: fullRep.gu
+                    label: pauseLabel.text
+                    current: fullRep.b.earBehavior
+                    options: [
+                        { text: i18n("One"), name: i18n("Pause when one bud is removed") },
+                        { text: i18n("Both"), name: i18n("Pause when both buds are removed") },
+                        { text: i18n("Never"), name: i18n("Never pause") }
+                    ]
+                    onChosen: (index) => fullRep.b.setEarBeh(index)
+                }
+            }
         }
     }
 }

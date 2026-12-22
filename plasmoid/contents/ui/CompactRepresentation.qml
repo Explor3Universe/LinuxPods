@@ -13,22 +13,16 @@ Item {
     // own kdeconnect plasmoid does it.
     required property PlasmoidItem plasmoidItem
     required property var backend
+    required property var levelColor // function(level) -> color
 
     // Battery level of the emptiest bud (or the headset), shown as a thin
     // bar under the icon. A text badge on a ~22 px tray icon covers the
     // headphones; exact numbers are in the tooltip and the popup.
-    readonly property bool showBar: backend && backend.connected && backend.minBattery > 0
+    readonly property bool showBar: backend && backend.fresh && backend.minBattery > 0
     readonly property int level: backend ? Math.max(0, Math.min(backend.minBattery, 100)) : 0
     readonly property real barHeight: Math.max(2, Math.round(Math.min(width, height) / 11))
-    readonly property color barColor: {
-        if (backend && backend.minCharging)
-            return Kirigami.Theme.positiveTextColor;
-        if (level <= 15)
-            return Kirigami.Theme.negativeTextColor;
-        if (level <= 30)
-            return Kirigami.Theme.neutralTextColor;
-        return Kirigami.Theme.positiveTextColor;
-    }
+    readonly property color barColor: backend && backend.minCharging
+        ? Kirigami.Theme.textColor : levelColor(level)
 
     Accessible.name: root.plasmoidItem.toolTipMainText
     Accessible.description: root.plasmoidItem.toolTipSubText

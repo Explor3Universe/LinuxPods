@@ -24,9 +24,15 @@ Item {
     readonly property bool headsetCharging: _get("HeadsetBatteryCharging", false)
     readonly property bool headsetAvailable: _get("HeadsetBatteryAvailable", false)
 
+    // Unix time (s) at which the AirPods last confirmed the levels, 0 if never.
+    readonly property real batteryUpdated: _get("BatteryUpdated", 0)
+
     // ── Ear detection ───────────────────────────────────────────────
     readonly property bool leftInEar: _get("LeftPodInEar", false)
     readonly property bool rightInEar: _get("RightPodInEar", false)
+    // Older daemons don't tell, but a bud that charges is in the case.
+    readonly property bool leftInCase: _get("LeftPodInCase", leftCharging)
+    readonly property bool rightInCase: _get("RightPodInCase", rightCharging)
 
     // ── Noise control ───────────────────────────────────────────────
     readonly property int noiseMode: _get("NoiseControlMode", 0)
@@ -43,6 +49,20 @@ Item {
 
     // ── Convenience ─────────────────────────────────────────────────
     readonly property bool available: _ok
+    // Not connected here, but the levels are known: AirPods broadcast them
+    // while they play from a phone or lie in the open case.
+    readonly property bool background: available && !connected && batteryUpdated > 0
+        && (leftAvailable || rightAvailable || caseAvailable || headsetAvailable)
+    // Minutes since the levels were last confirmed, while not connected; -1 if
+    // that is in the future, because the clock was changed.
+    property int age: 0
+    readonly property bool fresh: connected || (background && age >= 0 && age < 10)
+    function _updateAge() {
+        const seconds = Date.now() / 1000 - batteryUpdated;
+        age = !background ? 0 : seconds < -60 ? -1 : Math.max(0, Math.floor(seconds / 60));
+    }
+    onBackgroundChanged: _updateAge()
+    onBatteryUpdatedChanged: _updateAge()
     readonly property int minBattery: {
         if (leftAvailable && rightAvailable)
             return Math.min(leftLevel, rightLevel);
@@ -93,12 +113,81 @@ Item {
     // A source is disconnected when its result arrives; connecting it again
     // runs the command again. While a run is still in flight, connectSource()
     // is a no-op, so slow replies cannot pile up either.
+
+    // Every call is a process of its own, so two of them could overtake each
+    // other and leave the AirPods in the mode clicked first. Run them one by
+    // one; of the calls still waiting only the newest per method counts.
+    property var _queue: []
+    property string _running: ""
     function _call(method, arg) {
-        cmdDs.connectSource(_base + method + " " + arg);
+        _queue = _queue.filter(c => c.method !== method).concat([{ method: method, arg: arg }]);
+        _next();
+    }
+    function _next() {
+        if (_running !== "" || _queue.length === 0)
+            return;
+        const c = _queue[0];
+        _queue = _queue.slice(1);
+        _running = _base + c.method + " " + c.arg;
+        cmdWatchdog.restart();
+        _start(cmdDs, _running);
     }
 
+    // For a moment after a run the data source still remembers it: connecting
+    // the same name then runs nothing and repeats the old result, from within
+    // connectSource(). Such a result is dropped and the run tried again.
+    property bool _starting: false
+    function _start(source, name) {
+        _starting = true;
+        source.connectSource(name);
+        _starting = false;
+    }
+    Timer {
+        id: cmdRetry
+        interval: 30
+        onTriggered: backend._start(cmdDs, backend._running)
+    }
+    // The data source says nothing if a process could not be started at all;
+    // gdbus itself gives up after 25 s.
+    Timer {
+        id: cmdWatchdog
+        interval: 35000
+        onTriggered: {
+            cmdRetry.stop();
+            cmdDs.disconnectSource(backend._running);
+            backend._running = "";
+            backend._next();
+        }
+    }
+    Timer {
+        id: pollWatchdog
+        interval: 35000
+        onTriggered: {
+            pollRetry.stop();
+            pollDs.disconnectSource(backend._pollCmd);
+            backend._polling = false;
+        }
+    }
+    Timer {
+        id: pollRetry
+        interval: 30
+        onTriggered: backend._start(pollDs, backend._pollCmd)
+    }
+
+    property bool _polling: false
+    property bool _outdated: false // a command ended while the poll was under way
     function _poll() {
-        pollDs.connectSource(_pollCmd);
+        if (_polling)
+            return;
+        _polling = true;
+        pollWatchdog.restart();
+        _start(pollDs, _pollCmd);
+    }
+    function _refresh() {
+        if (_polling)
+            _outdated = true;
+        else
+            _poll();
     }
 
     P5Support.DataSource {
@@ -107,6 +196,17 @@ Item {
         connectedSources: []
         onNewData: function(src, data) {
             disconnectSource(src);
+            if (backend._starting) {
+                pollRetry.restart();
+                return;
+            }
+            pollWatchdog.stop();
+            backend._polling = false;
+            if (backend._outdated) {
+                backend._outdated = false;
+                backend._poll();
+                return;
+            }
             let out = data["stdout"] || "";
             let code = data["exit code"];
             if (code !== undefined && code !== 0) {
@@ -135,10 +235,17 @@ Item {
         connectedSources: []
         onNewData: function(src, data) {
             disconnectSource(src);
+            if (backend._starting) {
+                cmdRetry.restart();
+                return;
+            }
+            cmdWatchdog.stop();
             let stderr = data["stderr"] || "";
             if (stderr) console.log("[LinuxPods] CMD ERROR: " + stderr);
-            // Refresh after command
-            backend._poll();
+            backend._running = "";
+            backend._next();
+            if (backend._running === "")
+                backend._refresh();
         }
     }
 
@@ -215,6 +322,9 @@ Item {
         running: true
         repeat: true
         triggeredOnStart: true
-        onTriggered: backend._poll()
+        onTriggered: {
+            backend._poll();
+            backend._updateAge();
+        }
     }
 }
