@@ -29,8 +29,7 @@ The widget follows your Plasma theme, dark or light:
 
 ![The widget in a dark and a light theme](docs/screenshots/themes.webp)
 
-The screenshots show the `main` branch. The new widget and the battery without a
-connection are not in the Fedora package yet; they will come with the next release.
+This widget design and the battery without a connection need LinuxPods 1.1.0 or newer.
 
 Tested on **AirPods Pro 2 USB-C (2024)**, Fedora 44 + KDE Plasma 6 + Wayland.
 
