@@ -118,11 +118,8 @@ int LinuxPodsService::earDetectionBehavior() const
 
 void LinuxPodsService::setNoiseControlMode(NoiseControlMode mode)
 {
-    if (m_deviceInfo->noiseControlMode() == mode)
-    {
-        LOG_INFO("Noise control mode already set to: " << static_cast<int>(mode));
-        return;
-    }
+    // Don't skip what looks like the current mode: the AirPods take about a
+    // second to report a change, and until then this may be the way back.
     LOG_INFO("Setting noise control mode to: " << static_cast<int>(mode));
     QByteArray packet = AirPodsPackets::NoiseControl::getPacketForMode(mode);
     writePacketToSocket(packet, "Noise control mode packet written: ");
