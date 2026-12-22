@@ -18,25 +18,25 @@ Run the script supplied as Source1, before creating an SRPM or uploading
 sources to Fedora's lookaside cache:
 
 ```sh
-python3 linuxpods-prepare-source.py 1.0.5
+python3 linuxpods-prepare-source.py 1.1.0
 ```
 
 The script downloads:
 
 ```
-https://github.com/Explor3Universe/LinuxPods/archive/v1.0.5/linuxpods-1.0.5.tar.gz
+https://github.com/Explor3Universe/LinuxPods/archive/v1.1.0/linuxpods-1.1.0.tar.gz
 ```
 
 It requires this upstream SHA256:
 
 ```
-d3d09ddd20db6db7778a00757f72bc89e85dc5ef7828369080f5499b823e37bb
+98ff466dead7e096e6c064420dc5970b7fff8e9320c60c93e4656392c8f473a4
 ```
 
-To work offline, pass `--upstream-archive /path/to/linuxpods-1.0.5.tar.gz`.
+To work offline, pass `--upstream-archive /path/to/linuxpods-1.1.0.tar.gz`.
 Use `--output-dir /path/to/SOURCES` to choose the destination.
 
-The result is `linuxpods-1.0.5-fedora.tar.gz`. Entries are sorted, owner/group
+The result is `linuxpods-1.1.0-fedora.tar.gz`. Entries are sorted, owner/group
 metadata is normalized, and the gzip header has no filename or timestamp.
 Retained files preserve their upstream contents, permissions and timestamps.
 The script does not apply patches or add license declarations. The package
@@ -45,7 +45,7 @@ carries no patches.
 The repacked archive's SHA256 is:
 
 ```
-983699a65fea6e645f36e22015930cd6ecd0de7fb9b980b12b35b090e4311d69
+2332274bdf5608d3428aadc2bf534d8e13da9ba720c1bac92a174321440200f0
 ```
 
 ## Excluded content
@@ -57,7 +57,7 @@ The repacked archive's SHA256 is:
 | `src/translations/`, `src/*.qml` | Standalone GUI translations and QML. |
 | `src/main.cpp`, `src/trayiconmanager.*`, `src/QRCodeImageProvider.hpp` | Standalone GUI entry point, tray integration and QR image provider. |
 | `design/` | Design mockups, not build or runtime inputs. |
-| `docs/` | Protocol research notes and an auxiliary key-extraction script, not build or runtime inputs. |
+| `docs/` | Protocol research notes, README images and an auxiliary key-extraction script, not build or runtime inputs. |
 | `.gitignore`, `build.sh`, `linuxpods.spec`, `linuxpods.rpmlintrc`, `linuxpods-prepare-source.py`, `linuxpods-smoke-test.py`, `linuxpods-source-notes.md`, `packaging/` | Upstream repository/packaging helpers; the maintained Fedora packaging inputs are supplied separately in the SRPM. |
 
 These files are absent from Source0 itself, not just deleted during `%prep`.

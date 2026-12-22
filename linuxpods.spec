@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 Name:           linuxpods
-Version:        1.0.5
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        AirPods battery monitor and control daemon
 
 License:        GPL-3.0-or-later
 URL:            https://github.com/Explor3Universe/LinuxPods
 # Reproduce from the checksum-pinned upstream tag with:
-# python3 linuxpods-prepare-source.py 1.0.5
+# python3 linuxpods-prepare-source.py 1.1.0
 # See linuxpods-source-notes.md for the complete exclusion list.
 Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}-fedora.tar.gz
 Source1:        %{name}-prepare-source.py
@@ -45,7 +45,8 @@ command-line client. On KDE Plasma the companion widget package is
 installed along with it.
 
 Features:
-  * Battery status (left earbud, right earbud, case, headset)
+  * Battery status (left earbud, right earbud, case, headset), also while
+    the AirPods are not connected
   * Active Noise Cancellation, Transparency, Adaptive modes
   * Ear detection with auto pause/play
   * Conversational Awareness
@@ -119,6 +120,14 @@ dbus-run-session -- %{__python3} %{SOURCE3} %{buildroot}%{_bindir}
 %{_datadir}/plasma/plasmoids/io.github.Explor3Universe.LinuxPods/
 
 %changelog
+* Tue Dec 22 2026 Nikita Sizikov <nixs.code@gmail.com> - 1.1.0-1
+- Update to 1.1.0
+- Show the battery of AirPods that are not connected, in the widget, in
+  "linuxpods status" and over D-Bus
+- New design of the Plasma widget
+- Fix noise control changes that got lost when switching back and forth
+  quickly
+
 * Wed Dec 02 2026 Nikita Sizikov <nixs.code@gmail.com> - 1.0.5-1
 - Update to 1.0.5: daemon reliability fixes, a battery bar on the widget
   icon, "linuxpods status" and meaningful command-line exit codes
